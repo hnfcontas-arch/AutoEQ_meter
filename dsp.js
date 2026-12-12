@@ -1,0 +1,1201 @@
+/* AutoEQ Meter — núcleo DSP (independente de navegador; também roda em Node para testes).
+ * Implementação própria: FFT, sweep exponencial, deconvolução, suavização fracionária de oitava,
+ * curva-alvo, biquads RBJ e otimizador de EQ paramétrico (alocação gulosa + Levenberg–Marquardt). */
+(function (root) {
+  'use strict';
+
+  // ---------- FFT radix-2 (in-place) ----------
+  function fft(re, im, inverse) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (inverse ? 2 : -2) * Math.PI / len;
+      const wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < half; k++) {
+          const a = i + k, b = a + half;
+          const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+    if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  }
+  const nextPow2 = n => { let p = 1; while (p < n) p <<= 1; return p; };
+
+  // ---------- Grade logarítmica ----------
+  const PPO = 96; // pontos por oitava
+  function logGrid(f1 = 10, f2 = 24000, ppo = PPO) {
+    const n = Math.floor(Math.log2(f2 / f1) * ppo) + 1, f = new Float64Array(n);
+    for (let i = 0; i < n; i++) f[i] = f1 * Math.pow(2, i / ppo);
+    return f;
+  }
+  const GRID = logGrid();
+
+  // ---------- Sinais ----------
+  function logSweep(fs, seconds, f1 = 20, f2 = 20000) {
+    f2 = Math.min(f2, fs * 0.48);
+    const n = Math.round(fs * seconds), L = seconds / Math.log(f2 / f1), x = new Float32Array(n);
+    const fadeIn = Math.round(fs * 0.02), fadeOut = Math.round(fs * 0.005);
+    for (let i = 0; i < n; i++) {
+      const t = i / fs;
+      let v = Math.sin(2 * Math.PI * f1 * L * (Math.exp(t / L) - 1));
+      if (i < fadeIn) v *= 0.5 - 0.5 * Math.cos(Math.PI * i / fadeIn);
+      if (i > n - fadeOut) v *= 0.5 - 0.5 * Math.cos(Math.PI * (n - i) / fadeOut);
+      x[i] = v;
+    }
+    return x;
+  }
+  // Ruído rosa periódico (loop perfeito), banda 20 Hz – 20 kHz, normalizado em pico.
+  function pinkNoise(fs, n = 1 << 18, seed = 12345) {
+    let s = seed; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const re = new Float64Array(n), im = new Float64Array(n);
+    for (let k = 1; k < n / 2; k++) {
+      const f = k * fs / n; if (f < 20 || f > 20000) continue;
+      const a = 1 / Math.sqrt(f), ph = 2 * Math.PI * rnd();
+      re[k] = a * Math.cos(ph); im[k] = a * Math.sin(ph); re[n - k] = re[k]; im[n - k] = -im[k];
+    }
+    fft(re, im, true);
+    let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(re[i]));
+    const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = re[i] / pk * 0.5;
+    return out;
+  }
+
+  // ---------- Deconvolução dual-canal (medição y, referência x) → resposta ao impulso ----------
+  function deconvolve(y, x, fs, f1 = 20, f2 = 20000) {
+    const N = nextPow2(Math.max(y.length, x.length) * 2);
+    const yr = new Float64Array(N), yi = new Float64Array(N), xr = new Float64Array(N), xi = new Float64Array(N);
+    yr.set(y); xr.set(x); fft(yr, yi); fft(xr, xi);
+    let maxX = 0; for (let k = 0; k < N; k++) maxX = Math.max(maxX, xr[k] * xr[k] + xi[k] * xi[k]);
+    const hr = new Float64Array(N), hi = new Float64Array(N);
+    for (let k = 0; k <= N / 2; k++) {
+      const f = k * fs / N, inBand = f >= f1 * 0.7 && f <= Math.min(f2 * 1.05, fs / 2);
+      const X2 = xr[k] * xr[k] + xi[k] * xi[k], eps = maxX * (inBand ? 1e-7 : 1e-1);
+      const re = (yr[k] * xr[k] + yi[k] * xi[k]) / (X2 + eps), imv = (yi[k] * xr[k] - yr[k] * xi[k]) / (X2 + eps);
+      hr[k] = re; hi[k] = imv; if (k > 0 && k < N / 2) { hr[N - k] = re; hi[N - k] = -imv; }
+    }
+    fft(hr, hi, true);
+    return hr; // IR real (circular)
+  }
+
+  // Janela (estilo gate): esquerda/direita em ms, bordas meia-Hann (25% de cada lado).
+  // Primeira chegada: o primeiro pico até 3 dB abaixo do máximo, procurado até 50 ms antes dele (IR circular).
+  // Evita tomar como "atraso" uma reflexão quase tão forte quanto o som direto (ou o pico largo de um sub).
+  function arrivalIndex(ir, fs, relDb = -3, backMs = 50) {
+    const n = ir.length; let mx = 0; for (let i = 0; i < n; i++) if (Math.abs(ir[i]) > Math.abs(ir[mx])) mx = i;
+    const thr = Math.abs(ir[mx]) * Math.pow(10, relDb / 20), back = Math.min(n - 1, Math.round(backMs * fs / 1000));
+    for (let k = back; k > 0; k--) {
+      const i = (mx - k + n) % n; if (Math.abs(ir[i]) < thr) continue;
+      let j = i; while (Math.abs(ir[(j + 1) % n]) > Math.abs(ir[j]) && j !== mx) j = (j + 1) % n; // sobe até o topo deste pico
+      return j;
+    }
+    return mx;
+  }
+  function windowIR(ir, fs, leftMs = 125, rightMs = 500) {
+    const pk = arrivalIndex(ir, fs);
+    const L = Math.round(leftMs * fs / 1000), R = Math.round(rightMs * fs / 1000), n = L + R, out = new Float64Array(n);
+    const tl = Math.max(1, Math.round(L * 0.25)), tr = Math.max(1, Math.round(R * 0.25));
+    for (let i = 0; i < n; i++) {
+      const src = (pk - L + i + ir.length) % ir.length; let w = 1;
+      if (i < tl) w = 0.5 - 0.5 * Math.cos(Math.PI * i / tl);
+      if (i > n - tr) w = 0.5 - 0.5 * Math.cos(Math.PI * (n - i) / tr);
+      out[i] = ir[src] * w;
+    }
+    return { ir: out, peakIndex: pk, delayMs: pk / fs * 1000 };
+  }
+
+  // Espectro linear (potência por bin) → dB na grade log, com média em ±1/(2·96) oitava.
+  function powerToGrid(P, fs, N, grid = GRID, ppo = PPO) {
+    const C = new Float64Array(P.length + 1);
+    for (let k = 0; k < P.length; k++) C[k + 1] = C[k] + P[k];
+    const S = x => { x = Math.max(0, Math.min(P.length - 1e-9, x)); const k = Math.floor(x); return C[k] + (x - k) * P[k]; };
+    const interp = x => { x = Math.max(0, Math.min(P.length - 1.000001, x)); const k = Math.floor(x); return P[k] + (x - k) * (P[k + 1] - P[k]); };
+    const h = Math.pow(2, 1 / (2 * ppo)), out = new Float64Array(grid.length);
+    for (let i = 0; i < grid.length; i++) {
+      const a = grid[i] / h * N / fs, b = grid[i] * h * N / fs;
+      const p = (b - a) >= 1 ? (S(b) - S(a)) / (b - a) : interp(grid[i] * N / fs);
+      out[i] = 10 * Math.log10(p + 1e-30);
+    }
+    return out;
+  }
+  function irToResponse(ir, fs, grid = GRID) {
+    const N = Math.max(1 << 17, nextPow2(ir.length));
+    const re = new Float64Array(N), im = new Float64Array(N); re.set(ir); fft(re, im);
+    const P = new Float64Array(N / 2 + 1); for (let k = 0; k <= N / 2; k++) P[k] = re[k] * re[k] + im[k] * im[k];
+    return powerToGrid(P, fs, N, grid);
+  }
+
+  // ---------- Suavização na grade log ----------
+  // frac: número N de 1/N oitava (0 = nenhuma); 'var' = variável (1/48 <100 Hz → 1/3 >10 kHz)
+  function varFrac(f) {
+    if (f <= 100) return 48; if (f >= 10000) return 3;
+    const t = Math.log(f / 100) / Math.log(100); // 0..1
+    return 1 / Math.exp(Math.log(1 / 48) * (1 - t) + Math.log(1 / 3) * t);
+  }
+  function smooth(db, frac, grid = GRID, ppo = PPO) {
+    if (!frac) return Float64Array.from(db);
+    // soma direta (sem prefixos acumulados: evita perda de precisão com faixa dinâmica grande)
+    const n = db.length, out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const N = frac === 'var' ? varFrac(grid[i]) : frac;
+      const hw = Math.max(0, Math.round(ppo / (2 * N)));
+      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw);
+      let ref = -Infinity; for (let k = a; k <= b; k++) if (db[k] > ref) ref = db[k];
+      let sum = 0; for (let k = a; k <= b; k++) sum += Math.pow(10, (db[k] - ref) / 10);
+      out[i] = ref + 10 * Math.log10(sum / (b - a + 1));
+    }
+    return out;
+  }
+
+  // Suavização de resposta COMPLEXA (média linear de re/im na janela de 1/frac oitava): para exibir fase sem ruído
+  function smoothCx(re, im, frac, grid = GRID, ppo = PPO) {
+    if (!frac) return { re: Float64Array.from(re), im: Float64Array.from(im) };
+    const n = re.length, R = new Float64Array(n), I = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const N = frac === 'var' ? varFrac(grid[i]) : frac, hw = Math.max(0, Math.round(ppo / (2 * N)));
+      const a = Math.max(0, i - hw), b = Math.min(n - 1, i + hw); let sr = 0, si = 0;
+      for (let k = a; k <= b; k++) { sr += re[k]; si += im[k]; }
+      R[i] = sr / (b - a + 1); I[i] = si / (b - a + 1);
+    }
+    return { re: R, im: I };
+  }
+  // Espectro complexo por bin (0..N/2) → grade log (média linear de re/im em ±1/(2·ppo) oitava)
+  function binsToGridCx(re, im, fs, N, grid = GRID, ppo = PPO) {
+    const h = Math.pow(2, 1 / (2 * ppo)), R = new Float64Array(grid.length), I = new Float64Array(grid.length), last = re.length - 1;
+    for (let i = 0; i < grid.length; i++) {
+      const a = grid[i] / h * N / fs, b = grid[i] * h * N / fs;
+      if (b - a >= 1) { let sr = 0, si = 0, c = 0; for (let k = Math.ceil(a); k <= Math.min(last, Math.floor(b)); k++) { sr += re[k]; si += im[k]; c++; } R[i] = c ? sr / c : 0; I[i] = c ? si / c : 0; }
+      else { const x = Math.min(last - 1e-6, grid[i] * N / fs), k = Math.floor(x), t = x - k; R[i] = re[k] + t * (re[k + 1] - re[k]); I[i] = im[k] + t * (im[k + 1] - im[k]); }
+    }
+    return { re: R, im: I };
+  }
+  // A14: deslocamento de tempo entre duas medições da MESMA via (controle de latência da placa).
+  // a, b: {re, im, pk, fs} (fase referida ao pico pk). Δt = diferença dos picos + inclinação da diferença de fase na faixa f1–f2,
+  // ponderada pela magnitude. Positivo = a medição b chegou mais tarde.
+  function timeShift(a, b, f1, f2, grid = GRID) {
+    const i1 = Math.max(1, grid.findIndex(f => f >= f1)); let i2 = grid.length - 1; while (i2 > i1 && grid[i2] > f2) i2--;
+    let mx = 0; for (let i = i1; i <= i2; i++) mx = Math.max(mx, Math.hypot(a.re[i], a.im[i]));
+    const X = [], Y = [], Wt = []; let ph = 0, prev = null;
+    for (let i = i1; i <= i2; i++) {
+      const r = b.re[i] * a.re[i] + b.im[i] * a.im[i], m = b.im[i] * a.re[i] - b.re[i] * a.im[i], d = Math.atan2(m, r);
+      if (prev !== null) { let s = d - prev; s -= 2 * Math.PI * Math.round(s / (2 * Math.PI)); ph += s; } else ph = d; prev = d;
+      const w = Math.hypot(a.re[i], a.im[i]) / (mx || 1); if (w < 0.1) continue; X.push(2 * Math.PI * grid[i]); Y.push(ph); Wt.push(w * w);
+    }
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; X.forEach((x, k) => { const w = Wt[k]; sw += w; sx += w * x; sy += w * Y[k]; sxx += w * x * x; sxy += w * x * Y[k]; });
+    const slope = sw ? (sw * sxy - sx * sy) / (sw * sxx - sx * sx || 1) : 0;
+    return ((b.pk - a.pk) / a.fs - slope) * 1000;
+  }
+  // A11: confere o EQ programado no processador por medição ELÉTRICA (saída do processador → entrada da placa).
+  // off/on: dB medidos com o EQ desligado e ligado; eq: dB previstos pelo app. Desconta só o deslocamento de nível médio.
+  function compareFilterResponse(off, on, eq, grid = GRID, fLo = 30, fHi = 16000) {
+    const iLo = grid.findIndex(f => f >= fLo); let iHi = grid.length - 1; while (iHi > 0 && grid[iHi] > fHi) iHi--;
+    const d = []; for (let i = iLo; i <= iHi; i++) d.push(on[i] - off[i] - eq[i]);
+    const offset = median(d); let s = 0, mx = 0, fmx = grid[iLo];
+    d.forEach((v, k) => { const e = v - offset; s += e * e; if (Math.abs(e) > Math.abs(mx)) { mx = e; fmx = grid[iLo + k]; } });
+    // medição elétrica não tem sala no caminho: a tolerância é apertada (RMS ≤ 0,25 dB e nenhum ponto além de 0,5 dB)
+    const rms = Math.sqrt(s / d.length);
+    return { offset, rms, max: mx, fMax: fmx, range: [grid[iLo], grid[iHi]], ok: rms <= 0.25 && Math.abs(mx) <= 0.5 };
+  }
+  // Efeito previsto de um EQ em várias posições: erro RMS em relação ao alvo antes e depois, descontado o nível de cada posição.
+  // pos: [{name, db, role}] (db já suavizado) · eq: dB do EQ · shape: forma do alvo (sem nível) · iLo..iHi: faixa de ajuste
+  function positionReport(pos, eq, shape, iLo, iHi, grid = GRID) {
+    return pos.map(p => {
+      const err = add => { let off = 0; for (let i = iLo; i <= iHi; i++) off += p.db[i] + (add ? eq[i] : 0) - shape[i]; off /= iHi - iLo + 1;
+        const e = new Float64Array(iHi - iLo + 1); for (let i = iLo; i <= iHi; i++) e[i - iLo] = p.db[i] + (add ? eq[i] : 0) - shape[i] - off; return e; };
+      const e0 = err(false), e1 = err(true), rms = e => Math.sqrt(e.reduce((s, v) => s + v * v, 0) / e.length);
+      let worst = 0, wf = 0; for (let k = 0; k < e0.length; k++) { const d = Math.abs(e1[k]) - Math.abs(e0[k]); if (d > worst) { worst = d; wf = grid[iLo + k]; } }
+      const before = rms(e0), after = rms(e1);
+      return { name: p.name, role: p.role, before, after, delta: after - before, worseAt: worst > 1 ? { f: wf, db: worst } : null };
+    });
+  }
+
+  // ---------- Interpolação de dados externos (freq, dB) para a grade ----------
+  function resampleToGrid(freqs, vals, grid = GRID) {
+    const out = new Float64Array(grid.length); let j = 0;
+    for (let i = 0; i < grid.length; i++) {
+      const f = grid[i];
+      if (f <= freqs[0]) { out[i] = vals[0]; continue; }
+      if (f >= freqs[freqs.length - 1]) { out[i] = vals[vals.length - 1]; continue; }
+      while (freqs[j + 1] < f) j++;
+      const t = Math.log(f / freqs[j]) / Math.log(freqs[j + 1] / freqs[j]);
+      out[i] = vals[j] + t * (vals[j + 1] - vals[j]);
+    }
+    return out;
+  }
+  function parseFreqTable(text) {
+    const fr = [], v = []; let dropped = 0, dup = 0;
+    for (const line of text.split(/\r?\n/)) {
+      const t = line.trim(); if (!t || /^[*#;"a-zA-Z]/.test(t)) continue;
+      const parts = t.replace(/(\d),(\d)/g, (m, a, b) => /\s|;|\t/.test(t) ? a + '.' + b : m).split(/[\s,;]+/).filter(Boolean), nums = parts.map(Number);
+      // linha de dados com valor não numérico ou infinito (ex.: "-inf", "nan") é descartada e CONTADA
+      if (nums.length >= 2 && nums.slice(0, 2).every(Number.isFinite) && nums[0] > 0) { fr.push(nums[0]); v.push(nums[1]); } else dropped++;
+    }
+    const idx = fr.map((_, i) => i).sort((a, b) => fr[a] - fr[b]), f = [], vv = [];
+    for (const i of idx) { if (f.length && fr[i] === f[f.length - 1]) { dup++; continue; } f.push(fr[i]); vv.push(v[i]); } // frequência repetida: fica a primeira
+    return { f, v: vv, dropped, duplicates: dup };
+  }
+
+  // ---------- Importação de resposta com fase (REW "Export measurement as text", OSM CSV, .frd) ----------
+  // Lê colunas: frequência, magnitude (dB), fase (graus; radianos se o cabeçalho disser "rad"), [coerência].
+  function parseCxTable(text) {
+    const f = [], db = [], ph = [], coh = []; let rad = false, header = '', dropped = 0;
+    for (const line of text.split(/\r?\n/)) {
+      const t = line.trim(); if (!t) continue;
+      if (/^[*#;"a-zA-Z]/.test(t)) { header += ' ' + t.toLowerCase(); continue; }
+      const sep = /[\t;]/.test(t) || /\s/.test(t) ? t.replace(/(\d),(\d)/g, '$1.$2') : t; // vírgula decimal quando o separador é outro
+      const n = sep.split(/[\s,;]+/).map(Number).filter(x => !Number.isNaN(x));
+      if (n.length >= 3 && n[0] > 0 && n.slice(0, 3).every(Number.isFinite)) { f.push(n[0]); db.push(n[1]); ph.push(n[2]); coh.push(n.length >= 4 ? n[3] : NaN); }
+      else dropped++;
+    }
+    if (/\brad/.test(header)) rad = true;
+    const idx = f.map((_, i) => i).sort((a, b) => f[a] - f[b]);
+    const P = idx.map(i => rad ? ph[i] * 180 / Math.PI : ph[i]);
+    return { f: idx.map(i => f[i]), db: idx.map(i => db[i]), ph: P, coh: idx.map(i => coh[i]), header, dropped };
+  }
+  // Converte para a grade do app. A fase é desdobrada na resolução do arquivo; o atraso de chegada é estimado
+  // pela inclinação da fase na faixa principal e separado (volta no cálculo via "pk"), igual à medição própria.
+  function importCx(t, grid = GRID) {
+    const warn = [], n = t.f.length;
+    if (n < 20) throw new Error('arquivo sem colunas frequência / magnitude / fase (encontrei ' + n + ' linhas válidas)');
+    const fLo = t.f[0], fHi = t.f[n - 1], mx = Math.max(...t.db), mn = Math.min(...t.db);
+    if (t.dropped) warn.push(`${t.dropped} linha(s) com número inválido ou incompleto foram ignoradas.`);
+    if (mn >= 0 && mx <= 2.5) warn.push('A magnitude parece LINEAR (todos os valores entre 0 e 2,5), não em dB. O app espera dB: exporte em dB ou o nível e os cortes sairão errados.');
+    else if (Math.abs(mx) < 0.05) warn.push('O máximo do arquivo é exatamente 0 dB: parece NORMALIZADO. Os ganhos entre as vias só valem se todos os arquivos estiverem na mesma escala, sem normalização individual.');
+    // 1) atraso: o valor que deixa a fase mais "lisa" na faixa útil (magnitude a até 20 dB do máximo).
+    //    Funciona mesmo quando o arquivo tem poucos pontos para o atraso que contém (a fase dá voltas entre pontos).
+    const use = []; for (let i = 1; i < n; i++) if (t.db[i] > mx - 20 && t.db[i - 1] > mx - 20) use.push(i);
+    const rough = tau => { let s = 0; for (const i of use) { let d = (t.ph[i] - t.ph[i - 1]) + 360 * (t.f[i] - t.f[i - 1]) * tau; d -= 360 * Math.round(d / 360); s += Math.abs(d); } return s; };
+    let best = 0, bv = Infinity;
+    for (let tau = -0.05; tau <= 0.2; tau += 2e-5) { const v = rough(tau); if (v < bv) { bv = v; best = tau; } }
+    for (let tau = best - 4e-5; tau <= best + 4e-5; tau += 1e-6) { const v = rough(tau); if (v < bv) { bv = v; best = tau; } }
+    const tau = best;
+    // 2) fase sem esse atraso, desdobrada (agora varia devagar)
+    const u = new Float64Array(n); u[0] = t.ph[0] + 360 * t.f[0] * tau; let bigSteps = 0;
+    for (let i = 1; i < n; i++) { let d = (t.ph[i] - t.ph[i - 1]) + 360 * (t.f[i] - t.f[i - 1]) * tau; d -= 360 * Math.round(d / 360); if (Math.abs(d) > 120 && t.db[i] > mx - 20) bigSteps++; u[i] = u[i - 1] + d; }
+    if (bigSteps > use.length * 0.02) warn.push(`A fase salta mais de 120° entre pontos vizinhos em ${bigSteps} lugares da faixa útil: arquivo com poucos pontos, suavizado ou ruidoso. Exporte sem suavização e com mais pontos (REW: 1/48 oitava ou mais; OSM: sem média de oitava).`);
+    const resid = u;
+    const db = new Float64Array(grid.length), re = new Float64Array(grid.length), im = new Float64Array(grid.length);
+    const mI = resampleToGrid(t.f, t.db, grid), pI = resampleToGrid(t.f, Array.from(resid), grid);
+    for (let k = 0; k < grid.length; k++) {
+      const out = grid[k] < fLo || grid[k] > fHi; // fora da faixa do arquivo: sem dado → nível muito baixo
+      db[k] = out ? mx - 80 : mI[k];
+      const a = Math.pow(10, db[k] / 20), p = pI[k] * Math.PI / 180; re[k] = a * Math.cos(p); im[k] = a * Math.sin(p);
+    }
+    const cohOk = t.coh.filter(Number.isFinite);
+    if (cohOk.length > n / 2) { const lowC = t.coh.filter((c, i) => Number.isFinite(c) && t.db[i] > mx - 20 && (c > 1.01 ? c / 100 : c) < 0.8).length; if (lowC > n * 0.1) warn.push(`Coerência abaixo de 0,8 em ${Math.round(lowC / n * 100)}% dos pontos: medição pouco confiável.`); }
+    return { db, re, im, delayMs: tau * 1000, band: [Math.max(fLo, 15), Math.min(fHi, 22000)], warn };
+  }
+
+  // ---------- Curva-alvo ----------
+  // opts: {level, lfCut, lfSlope, hfCut, hfSlope, lfRise:{gain,start,end}, hfFall:{start,slope}, house:{f,v}}
+  function targetShape(opts, grid = GRID) {
+    const out = new Float64Array(grid.length);
+    for (let i = 0; i < grid.length; i++) {
+      const f = grid[i]; let g = 0;
+      if (opts.lfCut > 0) { const n = opts.lfSlope / 6; g += -10 * Math.log10(1 + Math.pow(opts.lfCut / f, 2 * n)); }
+      if (opts.hfCut > 0) { const n = opts.hfSlope / 6; g += -10 * Math.log10(1 + Math.pow(f / opts.hfCut, 2 * n)); }
+      const r = opts.lfRise;
+      if (r && r.gain) { // sobe "gain" dB de r.end (Hz) até r.start (Hz), linear em log-f
+        if (f <= r.start) g += r.gain;
+        else if (f < r.end) g += r.gain * Math.log(r.end / f) / Math.log(r.end / r.start);
+      }
+      const h = opts.hfFall;
+      if (h && h.slope && f > h.start) g -= h.slope * Math.log2(f / h.start);
+      out[i] = g;
+    }
+    if (opts.house && opts.house.f.length) {
+      const hc = resampleToGrid(opts.house.f, opts.house.v, grid);
+      for (let i = 0; i < grid.length; i++) out[i] += hc[i];
+    }
+    return out;
+  }
+  function autoLevel(meas, shape, iLo, iHi) {
+    let s = 0; for (let i = iLo; i <= iHi; i++) s += meas[i] - shape[i];
+    return s / (iHi - iLo + 1);
+  }
+
+  // ---------- Biquads RBJ ----------
+  function biquad(type, fc, gain, q, fs) {
+    const A = Math.pow(10, gain / 40), w0 = 2 * Math.PI * fc / fs, c = Math.cos(w0), s = Math.sin(w0), al = s / (2 * q);
+    let b0, b1, b2, a0, a1, a2;
+    if (type === 'PK') { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+    else if (type === 'LS') {
+      const k = 2 * Math.sqrt(A) * al;
+      b0 = A * ((A + 1) - (A - 1) * c + k); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - k);
+      a0 = (A + 1) + (A - 1) * c + k; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - k;
+    } else if (type === 'HS') {
+      const k = 2 * Math.sqrt(A) * al;
+      b0 = A * ((A + 1) + (A - 1) * c + k); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - k);
+      a0 = (A + 1) - (A - 1) * c + k; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - k;
+    } else return { b0: 1, b1: 0, b2: 0, a1: 0, a2: 0 };
+    return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+  }
+  const trigCache = new Map();
+  function trig(fs, grid) {
+    const key = fs + ':' + grid.length;
+    if (!trigCache.has(key)) {
+      const c1 = new Float64Array(grid.length), c2 = new Float64Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { const w = 2 * Math.PI * Math.min(grid[i], fs / 2 * 0.9999) / fs; c1[i] = Math.cos(w); c2[i] = Math.cos(2 * w); }
+      trigCache.set(key, { c1, c2 });
+    }
+    return trigCache.get(key);
+  }
+  function filterDb(flt, fs, grid = GRID, out) {
+    out = out || new Float64Array(grid.length);
+    if (!flt.enabled && flt.enabled !== undefined) { out.fill(0); return out; }
+    const { b0, b1, b2, a1, a2 } = biquad(flt.type, flt.fc, flt.gain, flt.q, fs), { c1, c2 } = trig(fs, grid);
+    const nb0 = b0 * b0 + b1 * b1 + b2 * b2, nb1 = 2 * (b0 * b1 + b1 * b2), nb2 = 2 * b0 * b2;
+    const na0 = 1 + a1 * a1 + a2 * a2, na1 = 2 * (a1 + a1 * a2), na2 = 2 * a2;
+    for (let i = 0; i < grid.length; i++)
+      out[i] = 10 * Math.log10(Math.max(1e-30, (nb0 + nb1 * c1[i] + nb2 * c2[i]) / (na0 + na1 * c1[i] + na2 * c2[i])));
+    return out;
+  }
+  function eqDb(filters, fs, grid = GRID) {
+    const out = new Float64Array(grid.length), tmp = new Float64Array(grid.length);
+    for (const f of filters) { if (f.enabled === false) continue; filterDb(f, fs, grid, tmp); for (let i = 0; i < out.length; i++) out[i] += tmp[i]; }
+    return out;
+  }
+
+  // ---------- Auto-EQ ----------
+  const bwToQ = N => Math.sqrt(Math.pow(2, N)) / (Math.pow(2, N) - 1);
+  function maxQ(f, gain, s) {
+    let q;
+    if (f < 200) q = s.allowNarrow ? 15 : 5;
+    else if (s.allowNarrow && s.varyQ) q = Math.max(3, 10 - 7 * Math.log(f / 200) / Math.log(10000 / 200));
+    else q = 5;
+    if (gain > 0) q = Math.min(q, f / 4.4); // reforços: decaimento ≈ T60 ≤ 0,5 s
+    if (s.qCapLF && f < 300) q = Math.min(q, s.qCapLF); // EQ de sistema: só correções largas nos graves (modos da sala ficam para o EQ de sala)
+    return q;
+  }
+
+  /* s = {fs, fLo, fHi, maxFilters, maxBoost, overallBoost, maxCut, flatness, allowNarrow, varyQ,
+   *      allowLS, allowHS, restrictToCrossings, fixed:[filtros manuais]} */
+  function autoEQ(meas, target, s, grid = GRID) {
+    const fs = s.fs || 48000;
+    let iLo = grid.findIndex(f => f >= s.fLo), iHi = grid.length - 1;
+    while (grid[iHi] > s.fHi) iHi--;
+    if (s.restrictToCrossings) {
+      let a = iLo; while (a < iHi && meas[a] < target[a]) a++;
+      let b = iHi; while (b > a && meas[b] < target[b]) b--;
+      if (b - a > PPO / 2) { iLo = a; iHi = b; }
+    }
+    const fLo = grid[iLo], fHi = grid[iHi];
+    const fixed = (s.fixed || []).filter(f => f.enabled !== false);
+    const base = new Float64Array(grid.length); // medição + filtros manuais fixos
+    { const e = eqDb(fixed, fs, grid); for (let i = 0; i < grid.length; i++) base[i] = meas[i] + e[i]; }
+
+    const filters = [];
+    const resp = []; // resposta em dB de cada filtro auto
+    const total = () => { const t = new Float64Array(grid.length); for (const r of resp) for (let i = 0; i < t.length; i++) t[i] += r[i]; return t; };
+    const W = s.weight || null; // confiança por frequência (0..1): reduz a influência de trechos duvidosos
+    const resid = (tot) => { const r = new Float64Array(iHi - iLo + 1); for (let i = iLo; i <= iHi; i++) r[i - iLo] = (base[i] + tot[i] - target[i]) * (W ? W[i] : 1); return r; };
+
+    const clampF = (f) => {
+      f.fc = Math.min(Math.max(f.fc, f.fMin), f.fMax);
+      if (f.type === 'PK') {
+        const lo = f.sign > 0 ? 0 : s.maxCut, hi = f.sign < 0 ? 0 : s.maxBoost;
+        f.gain = Math.min(Math.max(f.gain, lo), hi);
+        f.q = Math.min(Math.max(f.q, 0.3), maxQ(f.fc, f.gain, s));
+      } else { f.gain = Math.min(Math.max(f.gain, -s.shelfMax), s.shelfMax); f.q = Math.min(Math.max(f.q, 0.5), 1.0); }
+    };
+
+    // Vetor de resíduos completo (ajuste + penalidade de reforço global)
+    function residualVec(respArr) {
+      const tot = new Float64Array(grid.length);
+      for (const r of respArr) for (let i = 0; i < tot.length; i++) tot[i] += r[i];
+      const r1 = resid(tot), pen = [];
+      const w = 12;
+      for (let i = 0; i < grid.length; i += 4) { const ex = tot[i] - s.overallBoost; pen.push(ex > 0 ? w * ex : 0); }
+      const out = new Float64Array(r1.length + pen.length); out.set(r1); out.set(pen, r1.length);
+      return out;
+    }
+    const cost = v => { let c = 0; for (let i = 0; i < v.length; i++) c += v[i] * v[i]; return c; };
+
+    function optimize(iters = 40, opts = { f: true, q: true }) {
+      const P = filters.length; if (!P) return;
+      const nPar = 3 * P; let mu = 1e-2;
+      const getP = () => { const p = []; for (const f of filters) p.push(f.gain, Math.log(f.q), Math.log(f.fc)); return p; };
+      const setP = (p) => { filters.forEach((f, j) => { f.gain = p[3 * j]; if (opts.q) f.q = Math.exp(p[3 * j + 1]); if (opts.f) f.fc = Math.exp(p[3 * j + 2]); clampF(f); }); };
+      for (let j = 0; j < P; j++) resp[j] = filterDb(filters[j], fs, grid);
+      let r = residualVec(resp), c = cost(r);
+      for (let it = 0; it < iters; it++) {
+        const p0 = getP(), M = r.length, J = [];
+        for (let k = 0; k < nPar; k++) {
+          const j = Math.floor(k / 3), kind = k % 3;
+          if ((kind === 1 && !opts.q) || (kind === 2 && !opts.f)) { J.push(null); continue; }
+          const h = kind === 0 ? 0.05 : 0.01, saved = { ...filters[j] }, keep = resp[j];
+          const p = p0.slice(); p[k] += h;
+          filters[j].gain = p[3 * j]; filters[j].q = Math.exp(p[3 * j + 1]); filters[j].fc = Math.exp(p[3 * j + 2]);
+          resp[j] = filterDb(filters[j], fs, grid);
+          const r2 = residualVec(resp), col = new Float64Array(M);
+          for (let i = 0; i < M; i++) col[i] = (r2[i] - r[i]) / h;
+          J.push(col); Object.assign(filters[j], saved); resp[j] = keep;
+        }
+        // Normal equations
+        const A = Array.from({ length: nPar }, () => new Float64Array(nPar)), g = new Float64Array(nPar);
+        for (let a = 0; a < nPar; a++) {
+          if (!J[a]) { A[a][a] = 1; continue; }
+          for (let i = 0; i < M; i++) g[a] += J[a][i] * r[i];
+          for (let b = a; b < nPar; b++) { if (!J[b]) continue; let sum = 0; for (let i = 0; i < M; i++) sum += J[a][i] * J[b][i]; A[a][b] = A[b][a] = sum; }
+        }
+        let improved = false;
+        for (let tries = 0; tries < 6 && !improved; tries++) {
+          const B = A.map((row, a) => { const x = Float64Array.from(row); x[a] += mu * (row[a] + 1e-6); return x; });
+          const d = solve(B, g.map(v => -v));
+          const p1 = p0.map((v, k) => v + (J[k] ? d[k] : 0));
+          const saved = filters.map(f => ({ ...f }));
+          setP(p1);
+          const resp1 = filters.map(f => filterDb(f, fs, grid)), r1 = residualVec(resp1), c1 = cost(r1);
+          if (c1 < c) { for (let j = 0; j < P; j++) resp[j] = resp1[j]; r = r1; improved = (c - c1) > 1e-9 * c || true; const done = (c - c1) < 1e-6 * c; c = c1; mu = Math.max(mu / 3, 1e-7); if (done) return; }
+          else { filters.forEach((f, j) => Object.assign(f, saved[j])); mu *= 4; }
+        }
+        if (!improved) break;
+      }
+    }
+
+    // Prateleiras nas bordas (se a resposta ficar de um lado do alvo por ≥ 1/2 oitava)
+    const edge = (fromLow) => {
+      const n = PPO / 2; let sum = 0, sgn = 0;
+      for (let k = 0; k < n; k++) {
+        const i = fromLow ? iLo + k : iHi - k; const d = base[i] - target[i];
+        const sg = Math.sign(d); if (k === 0) sgn = sg; else if (sg !== sgn) return null; sum += d;
+      }
+      return sum / n;
+    };
+    if (s.initial && s.initial.length) { // modo "otimizar": parte dos filtros existentes, sem acrescentar
+      for (const f0 of s.initial) { const f = { type: f0.type, fc: f0.fc, gain: f0.gain, q: f0.q, auto: true, sign: Math.sign(f0.gain) || -1,
+        fMin: Math.max(grid[0], f0.fc / 1.15), fMax: Math.min(grid[grid.length - 1], f0.fc * 1.15) }; clampF(f); filters.push(f); }
+      optimize(80);
+      filters.sort((a, b) => a.fc - b.fc);
+      return { filters: filters.map(f => ({ type: f.type, fc: f.fc, gain: f.gain, q: f.q, enabled: true, auto: true })), range: [fLo, fHi] };
+    }
+    if (s.allowLS) { const e = edge(true); if (e !== null && Math.abs(e) > s.flatness) { const fc = Math.min(fLo * 2, fHi); filters.push({ type: 'LS', fc, gain: -e, q: 0.707, fMin: fLo, fMax: Math.min(fLo * 8, fHi), auto: true }); clampF(filters.at(-1)); } }
+    if (s.allowHS) { const e = edge(false); if (e !== null && Math.abs(e) > s.flatness) { const fc = Math.max(fHi / 2, fLo); filters.push({ type: 'HS', fc, gain: -e, q: 0.707, fMin: Math.max(fHi / 8, fLo), fMax: fHi, auto: true }); clampF(filters.at(-1)); } }
+    if (filters.length) optimize(30);
+
+    const skip = new Set();
+    while (filters.length < s.maxFilters) {
+      for (let j = 0; j < filters.length; j++) resp[j] = filterDb(filters[j], fs, grid);
+      const r = resid(total());
+      let maxAbs = 0; for (const v of r) maxAbs = Math.max(maxAbs, Math.abs(v));
+      if (maxAbs <= s.flatness) break;
+      // segmentos de mesmo sinal, escolhe o de maior área (dB·oitava)
+      let best = null;
+      for (let a = 0; a < r.length;) {
+        const sg = Math.sign(r[a]); let b = a, area = 0, pk = a;
+        while (b < r.length && Math.sign(r[b]) === sg) { area += Math.abs(r[b]); if (Math.abs(r[b]) > Math.abs(r[pk])) pk = b; b++; }
+        const needBoost = r[pk] < 0, key = Math.round(Math.log2(grid[pk + iLo]) * 12);
+        const blocked = needBoost && (s.maxBoost <= 0 || (s.noBoost && s.noBoost[pk + iLo]));
+        const allowed = Math.abs(r[pk]) > s.flatness && !skip.has(key) && !blocked;
+        if (allowed && (!best || area > best.area)) best = { a, b: b - 1, pk, area, key };
+        a = b;
+      }
+      if (!best) break;
+      const pk = best.pk, half = Math.abs(r[pk]) / 2;
+      let l = pk, h = pk;
+      while (l > best.a && Math.abs(r[l]) > half) l--;
+      while (h < best.b && Math.abs(r[h]) > half) h++;
+      const bw = Math.max((h - l) / PPO, 1 / 24);
+      const fc = grid[pk + iLo];
+      if (filters.some(f => Math.abs(Math.log2(f.fc / fc)) < 1 / 6)) { skip.add(best.key); continue; }
+      const flt = { type: 'PK', fc, gain: -r[pk], sign: Math.sign(-r[pk]), q: bwToQ(bw), fMin: Math.max(fLo, fc / 1.15), fMax: Math.min(fHi, fc * 1.15), auto: true };
+      clampF(flt);
+      const before = cost(resid(total()));
+      filters.push(flt);
+      optimize(40);
+      const after = cost(resid(total()));
+      if (after > before * 0.995) { filters.pop(); resp.length = filters.length; skip.add(best.key); }
+    }
+    // Remove filtros de ganho pequeno e reotimiza
+    for (let j = filters.length - 1; j >= 0; j--) if (Math.abs(filters[j].gain) < s.flatness / 2) filters.splice(j, 1);
+    resp.length = filters.length;
+    optimize(60);
+    filters.sort((a, b) => a.fc - b.fc);
+    return { filters: filters.map(f => ({ type: f.type, fc: f.fc, gain: f.gain, q: f.q, enabled: true, auto: true })), range: [fLo, fHi] };
+  }
+
+  function solve(A, b) { // Gauss com pivoteamento parcial
+    const n = b.length, M = A.map((r, i) => { const x = Array.from(r); x.push(b[i]); return x; });
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      [M[c], M[p]] = [M[p], M[c]];
+      const d = M[c][c] || 1e-12;
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / d; if (!f) continue; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+    }
+    const x = new Float64Array(n);
+    for (let r = n - 1; r >= 0; r--) { let sum = M[r][n]; for (let k = r + 1; k < n; k++) sum -= M[r][k] * x[k]; x[r] = sum / (M[r][r] || 1e-12); }
+    return x;
+  }
+
+  // =====================================================================
+  // ---------- Qualidade da medição ----------
+  // =====================================================================
+  function segment(ir, start, n, taperFrac = 0.25) {
+    const out = new Float64Array(n), N = ir.length, t = Math.max(1, Math.round(n * taperFrac));
+    for (let i = 0; i < n; i++) {
+      let w = 1;
+      if (i < t) w = 0.5 - 0.5 * Math.cos(Math.PI * i / t);
+      if (i > n - t) w = 0.5 - 0.5 * Math.cos(Math.PI * (n - i) / t);
+      out[i] = ir[((start + i) % N + N) % N] * w;
+    }
+    return out;
+  }
+  function rbj(type, fc, q, fs) {
+    const w0 = 2 * Math.PI * fc / fs, c = Math.cos(w0), al = Math.sin(w0) / (2 * q);
+    let b; if (type === 'BP') b = [al, 0, -al]; else if (type === 'HP') b = [(1 + c) / 2, -(1 + c), (1 + c) / 2]; else b = [(1 - c) / 2, 1 - c, (1 - c) / 2];
+    const a0 = 1 + al; return { b0: b[0] / a0, b1: b[1] / a0, b2: b[2] / a0, a1: -2 * c / a0, a2: (1 - al) / a0 };
+  }
+  function runBiquad(x, c) {
+    const y = new Float64Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < x.length; i++) { const v = c.b0 * x[i] + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2; x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v; }
+    return y;
+  }
+  const median = a => { const b = Array.from(a).filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN; };
+
+  // Decaimento por banda de oitava (Schroeder com compensação de ruído simples)
+  function decayBand(x, fs, fc) {
+    let y = runBiquad(x, rbj('BP', fc, 1.414, fs)); y = runBiquad(y, rbj('BP', fc, 1.414, fs));
+    const e = y.map(v => v * v), blk = Math.max(1, Math.round(fs * 0.01)), nb = Math.floor(e.length / blk), lv = new Float64Array(nb);
+    for (let b = 0; b < nb; b++) { let s = 0; for (let i = b * blk; i < (b + 1) * blk; i++) s += e[i]; lv[b] = s / blk; }
+    const tail = Math.max(3, Math.floor(nb * 0.2)); let noise = 0; for (let b = nb - tail; b < nb; b++) noise += lv[b]; noise /= tail;
+    let pb = 0; for (let b = 0; b < nb; b++) if (lv[b] > lv[pb]) pb = b;
+    const dr = 10 * Math.log10(lv[pb] / (noise + 1e-30));
+    let tc = nb; for (let b = pb; b < nb; b++) if (lv[b] < noise * 3.16) { tc = b; break; } // ruído + 5 dB
+    const edc = new Float64Array(tc); let acc = 0;
+    for (let b = tc - 1; b >= 0; b--) { acc += Math.max(0, lv[b] - noise); edc[b] = acc; }
+    const edcDb = Array.from(edc, v => 10 * Math.log10(v / (edc[0] + 1e-30) + 1e-30));
+    const fit = (hi, lo) => { // regressão linear entre hi e lo dB
+      const pts = []; for (let b = 0; b < edcDb.length; b++) if (edcDb[b] <= hi && edcDb[b] >= lo) pts.push([b * blk / fs, edcDb[b]]);
+      if (pts.length < 3) return null;
+      const n = pts.length, sx = pts.reduce((s, p) => s + p[0], 0), sy = pts.reduce((s, p) => s + p[1], 0), sxx = pts.reduce((s, p) => s + p[0] * p[0], 0), sxy = pts.reduce((s, p) => s + p[0] * p[1], 0);
+      const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx); return slope < 0 ? -60 / slope : null;
+    };
+    const reached = Math.min(...edcDb);
+    const t20 = reached <= -25 && dr >= 30 ? fit(-5, -25) : null, edt = reached <= -10 ? fit(0, -10) : null;
+    // C50 e razão direto/reverberante (energia da banda)
+    let pk = 0; for (let i = 0; i < Math.min(e.length, fs * 0.05); i++) if (e[i] > e[pk]) pk = i;
+    let d = 0, r = 0, c50a = 0, c50b = 0; const dw = Math.round(fs * 0.0025), w50 = Math.round(fs * 0.05), end = Math.min(e.length, tc * blk);
+    for (let i = 0; i < end; i++) { const v = Math.max(0, e[i] - noise); if (Math.abs(i - pk) <= dw) d += v; else if (i > pk) r += v; if (i <= w50) c50a += v; else c50b += v; }
+    return { f: fc, t20, edt, dr, drr: 10 * Math.log10((d + 1e-30) / (r + 1e-30)), c50: 10 * Math.log10((c50a + 1e-30) / (c50b + 1e-30)) };
+  }
+
+  // Reflexões fortes nos primeiros 25 ms (IR filtrada > 500 Hz)
+  function findReflections(ir, pk, fs, thrDb = -10) {
+    const pre = Math.round(fs * 0.002), n = Math.round(fs * 0.03), seg = new Float64Array(n);
+    for (let i = 0; i < n; i++) seg[i] = ir[((pk - pre + i) % ir.length + ir.length) % ir.length];
+    const y = runBiquad(seg, rbj('HP', 1000, 0.6, fs)); // passa-altas suave: isola a parte "impulsiva", pouco ringing
+    const sm = Math.max(1, Math.round(fs * 0.00008)), env = new Float64Array(n);
+    for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = Math.max(0, i - sm); k <= Math.min(n - 1, i + sm); k++) { s += y[k] * y[k]; c++; } env[i] = 10 * Math.log10(s / c + 1e-30); }
+    let dpk = pre; for (let i = Math.max(0, pre - Math.round(fs * 0.001)); i < pre + Math.round(fs * 0.001); i++) if (env[i] > env[dpk]) dpk = i;
+    const ref = env[dpk], out = [], nb = Math.round(fs * 0.00015);
+    let minSince = ref;
+    for (let i = dpk + Math.round(fs * 0.0002); i < Math.min(n - nb, dpk + Math.round(fs * 0.025)); i++) {
+      minSince = Math.min(minSince, env[i]);
+      if (i < dpk + Math.round(fs * 0.0005)) continue; // ignora o próprio som direto (< 0,5 ms ≈ 17 cm)
+      let isMax = true; for (let k = i - nb; k <= i + nb; k++) if (env[k] > env[i]) { isMax = false; break; }
+      if (isMax && env[i] - ref > thrDb && env[i] - minSince >= 3) {
+        const ms = (i - dpk) / fs * 1000; out.push({ ms, db: env[i] - ref, m: ms / 1000 * 343, notch: 1000 / (2 * ms) }); minSince = env[i];
+      }
+    }
+    return out.sort((a, b) => b.db - a.db).slice(0, 4).sort((a, b) => a.ms - b.ms);
+  }
+
+  /* Análise completa de um sweep.
+   * p = {ir (média, circular), irs (por repetição), pks (pico de cada repetição), pk, fs, T, f1, f2, winL, winR, peakIn} */
+  function analyzeSweep(p, grid = GRID) {
+    const { ir, fs, pk } = p, N = ir.length;
+    const Lw = Math.round(p.winL * fs / 1000), Rw = Math.round(p.winR * fs / 1000), n = Lw + Rw;
+    // SNR: mesma janela aplicada num trecho da IR depois da cauda de reverberação (≈0,9 s após o pico),
+    // onde a deconvolução deposita o ruído de fundo em toda a banda (exige ≥ 1,6 s de gravação após o sweep).
+    const sig = smooth(irToResponse(segment(ir, pk - Lw, n), fs, grid), 6, grid);
+    const noi = smooth(irToResponse(segment(ir, pk + Math.round(0.9 * fs), n), fs, grid), 6, grid);
+    const snr = sig.map((v, i) => v - noi[i]);
+    // Distorção harmônica (os harmônicos do sweep exponencial aparecem antes do pico, em -L·ln(k))
+    const L = p.T / Math.log(p.f2 / p.f1), pre = Math.round(fs * 0.002);
+    const gap2 = L * Math.log(1.5) * fs, hw = Math.round(Math.min(gap2 * 0.45, fs * 0.1));
+    const H1 = smooth(irToResponse(segment(ir, pk - pre, pre + hw, 0.15), fs, grid), 3, grid);
+    const harm = new Float64Array(grid.length);
+    for (let k = 2; k <= 5; k++) {
+      const gap = L * Math.log((k + 1) / k) * fs, len = pre + Math.round(Math.min(gap * 0.45, hw));
+      const Hk = smooth(irToResponse(segment(ir, pk - Math.round(L * Math.log(k) * fs) - pre, len, 0.15), fs, grid), 3, grid);
+      const Nk = smooth(irToResponse(segment(ir, pk + Math.round(0.9 * fs), len, 0.15), fs, grid), 3, grid); // ruído na mesma janela
+      const sh = Math.round(Math.log2(k) * PPO);
+      for (let i = 0; i + sh < grid.length; i++) { // só conta o que está acima do ruído (margem de 3 dB)
+        const h = Math.pow(10, Hk[i + sh] / 10) - 2 * Math.pow(10, Nk[i + sh] / 10);
+        if (h > 0) harm[i] += h / Math.pow(10, H1[i] / 10);
+      }
+    }
+    const thdR = Array.from(harm, v => v > 0 ? -10 * Math.log10(v) : 99); // dB abaixo da fundamental (20 dB = 10 %)
+    // Repetibilidade
+    let repStd = null, jitterMs = 0;
+    if (p.irs && p.irs.length > 1) {
+      const rs = p.irs.map((x, j) => smooth(irToResponse(segment(x, p.pks[j] - Lw, n), fs, grid), 12, grid));
+      repStd = new Float64Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { const m = rs.reduce((s, r) => s + r[i], 0) / rs.length; repStd[i] = Math.sqrt(rs.reduce((s, r) => s + (r[i] - m) ** 2, 0) / (rs.length - 1)); }
+      jitterMs = (Math.max(...p.pks) - Math.min(...p.pks)) / fs * 1000;
+    }
+    // Reverberação por oitava
+    const tail = segment(ir, pk - Math.round(fs * 0.001), Math.round(fs * Math.min(1.4, N / fs / 2 - 0.1)), 0.02);
+    const rt = [63, 125, 250, 500, 1000, 2000, 4000].map(fc => decayBand(tail, fs, fc));
+    return { snr, thdR, repStd, jitterMs, rt, reflections: findReflections(ir, pk, fs, -12), delayMs: pk / fs * 1000, peakIn: p.peakIn };
+  }
+
+  // Detecta cancelamentos (vales estreitos e profundos): reforçar não resolve
+  function findNulls(db, grid = GRID, depth = 6) {
+    const fine = smooth(db, 48, grid), wide = smooth(db, 3, grid), mark = new Uint8Array(grid.length), list = [];
+    for (let i = 0; i < grid.length;) {
+      if (wide[i] - fine[i] > depth) {
+        let j = i, lo = i; while (j < grid.length && wide[j] - fine[j] > depth * 0.5) { if (fine[j] < fine[lo]) lo = j; j++; }
+        let a = i; while (a > 0 && wide[a - 1] - fine[a - 1] > depth * 0.5) a--;
+        if ((j - a) / PPO <= 1 / 2.5) { for (let k = a; k < j; k++) mark[k] = 1; list.push({ f: grid[lo], depth: wide[lo] - fine[lo] }); }
+        i = j;
+      } else i++;
+    }
+    return { mark, list };
+  }
+
+  const ramp = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
+  const fmtF = f => f >= 1000 ? (f / 1000).toFixed(1) + ' kHz' : Math.round(f) + ' Hz';
+  function bandsBelow(flags, grid, iLo, iHi) { // trechos contíguos marcados → texto
+    const out = []; for (let i = iLo; i <= iHi;) { if (flags[i]) { let j = i; while (j <= iHi && flags[j]) j++; if ((j - i) > PPO / 12) out.push(fmtF(grid[i]) + '–' + fmtF(grid[j - 1])); i = j; } else i++; }
+    return out;
+  }
+
+  /* Avaliação final: findings + peso por frequência + nota.
+   * m = {db, source, q:{...}, spatialStd?, positions?, coh?}; c = critérios e contexto */
+  function assess(m, c, grid = GRID) {
+    const q = m.q || {}, F = [], add = (sev, code, title, detail) => F.push({ sev, code, title, detail });
+    let iLo = grid.findIndex(f => f >= c.fLo); if (iLo < 0) iLo = 0; let iHi = grid.length - 1; while (iHi > 0 && grid[iHi] > c.fHi) iHi--;
+    const w = new Float64Array(grid.length).fill(1);
+    const thrR = -20 * Math.log10(c.maxThd / 100);
+
+    if (m.source === 'mic' || m.source === 'avg') {
+      if (q.peakIn !== undefined) {
+        if (q.peakIn > -1) add('err', 'clip', 'Saturação (clipping) na entrada', `Pico de ${q.peakIn.toFixed(1)} dBFS. Reduza o volume da caixa ou o ganho do microfone e meça de novo.`);
+        else if (q.peakIn < -40) add('warn', 'low', 'Sinal de entrada muito baixo', `Pico de ${q.peakIn.toFixed(1)} dBFS. Aumente o nível de saída para o pico ficar entre -20 e -6 dBFS.`);
+      }
+      if (q.processing) add('err', 'proc', 'Processamento de voz ativo no microfone', 'O navegador/SO está aplicando controle de ganho, cancelamento de eco ou redução de ruído. Desative ou use outra interface de áudio.');
+      if (c.deviceLabel && /macbook|imac|built-?in|embutid|interno|iphone|ipad|airpods|earpods|headset|headphone|fone de ouvido|webcam|c[aâ]mera/i.test(c.deviceLabel))
+        add('warn', 'mic', 'Microfone embutido ou de voz', 'Esses microfones têm resposta irregular e graves imprecisos abaixo de ~100 Hz. Para EQ confiável use um microfone de medição (ex.: UMIK-1, ECM8000) com arquivo de calibração.');
+      if (!c.calLoaded) add('info', 'cal', 'Sem arquivo de calibração do microfone', 'A resposta do microfone entra junto na medição. Carregue o .cal/.txt do fabricante.');
+    }
+    if (q.snr) {
+      const low = new Uint8Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { w[i] *= ramp(q.snr[i], c.minSnr - 10, c.minSnr); low[i] = q.snr[i] < c.minSnr ? 1 : 0; }
+      const med = median(Array.from(q.snr).slice(iLo, iHi + 1)), bands = bandsBelow(low, grid, iLo, iHi);
+      if (med < c.minSnr) add('err', 'snr', 'Ruído de fundo alto (SNR insuficiente)', `SNR mediana de ${med.toFixed(0)} dB na faixa de ajuste (mínimo ${c.minSnr} dB). Desligue ar-condicionado/ventiladores, feche janelas, aumente o volume ou use sweeps mais longos/mais repetições.`);
+      else if (bands.length) add('warn', 'snr', 'SNR baixa em parte da faixa', `Abaixo de ${c.minSnr} dB em ${bands.join(', ')}. Esses trechos terão peso reduzido no EQ.`);
+    }
+    if (q.thdR) {
+      const hi = new Uint8Array(grid.length);
+      for (let i = 0; i < grid.length; i++) {
+        if (grid[i] < 20) continue;
+        const reliable = !q.snr || q.snr[i] > c.minSnr; // distorção só conta onde está acima do ruído
+        if (reliable && q.thdR[i] < thrR) { hi[i] = 1; w[i] *= 0.3 + 0.7 * ramp(q.thdR[i], thrR - 10, thrR); }
+      }
+      const bands = bandsBelow(hi, grid, iLo, iHi);
+      if (bands.length) {
+        let worst = 99; for (let i = iLo; i <= iHi; i++) if (hi[i]) worst = Math.min(worst, q.thdR[i]);
+        add(worst < thrR - 10 ? 'err' : 'warn', 'thd', 'Distorção harmônica alta', `THD acima de ${c.maxThd}% em ${bands.join(', ')} (pior ≈ ${(100 * Math.pow(10, -worst / 20)).toFixed(0)}%). A caixa/sub está no limite: abaixe o volume. Medir com distorção leva a EQ errado.`);
+      }
+    }
+    if (q.repStd) {
+      const bad = new Uint8Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { w[i] *= 1 - 0.7 * ramp(q.repStd[i], c.maxRep, c.maxRep * 3); bad[i] = q.repStd[i] > c.maxRep ? 1 : 0; }
+      const bands = bandsBelow(bad, grid, iLo, iHi);
+      if (bands.length) add('warn', 'rep', 'Repetições não coincidem', `Diferença > ${c.maxRep} dB entre sweeps em ${bands.join(', ')}. Ruído intermitente, alguém se movendo ou microfone mexido. Meça de novo em silêncio.`);
+    }
+    if (q.jitterMs > 0.3) add('err', 'jit', 'Atraso variou entre repetições', `Variação de ${q.jitterMs.toFixed(2)} ms: relógio de áudio instável (Bluetooth/AirPlay ou interfaces diferentes para entrada e saída). Use caixa ligada por cabo e a mesma interface.`);
+    if (q.delayMs > 120) add('warn', 'lat', 'Atraso do sistema muito alto', `${q.delayMs.toFixed(0)} ms — típico de Bluetooth/AirPlay ou TV com processamento. Prefira conexão com fio e desative “modos de som” do receptor/TV.`);
+    if (q.reflections && q.reflections.length) {
+      const strong = q.reflections.filter(r => r.db > c.reflDb);
+      if (strong.length) add('warn', 'refl', 'Reflexão forte perto do microfone ou da caixa',
+        strong.map(r => `${r.ms.toFixed(1)} ms (≈${r.m.toFixed(2)} m a mais de percurso, ${r.db.toFixed(0)} dB): cancelamentos em ~${Math.round(r.notch)}, ${Math.round(3 * r.notch)}, ${Math.round(5 * r.notch)} Hz`).join('; ')
+        + '. Afaste o microfone de mesa/encosto/parede, use pedestal na altura dos ouvidos, aponte para a caixa (ou para cima, conforme a calibração).');
+    }
+    if (q.rt && q.rt.length) {
+      const mid = q.rt.filter(b => b.f >= 500 && b.f <= 1000 && b.t20).map(b => b.t20);
+      const lowB = q.rt.filter(b => b.f <= 125 && b.t20).map(b => b.t20);
+      if (!mid.length) add('info', 'rt', 'RT60 não pôde ser calculado', 'Faixa dinâmica do decaimento insuficiente (ruído alto ou janela curta).');
+      else {
+        const t = mid.reduce((a, b) => a + b, 0) / mid.length;
+        if (t > c.maxRt) add('warn', 'rt', `Ambiente reverberante (RT60 ≈ ${t.toFixed(2)} s)`, `Acima de ${c.maxRt} s. O EQ deve se limitar aos graves (modos); nos médios/agudos a correção não melhora a percepção. Tapetes, cortinas, sofás e painéis absorventes ajudam mais.`);
+        if (lowB.length && Math.max(...lowB) > 2 * t && Math.max(...lowB) > 0.5) add('info', 'modes', 'Graves com decaimento longo', `RT60 nos graves ≈ ${Math.max(...lowB).toFixed(2)} s: modos ressonantes fortes. O EQ corta bem os picos, mas não encurta o “boom” como tratamento (bass traps).`);
+      }
+      const b1k = q.rt.find(b => b.f === 1000);
+      if (b1k && b1k.drr > 10) add('info', 'near', 'Microfone muito perto da caixa', `Som direto ${b1k.drr.toFixed(0)} dB acima do refletido: medição de campo próximo, não representa a posição de escuta. Meça onde você ouve.`);
+      if (b1k && b1k.drr < -12) add('info', 'far', 'Pouco som direto no microfone', 'Muito som refletido em relação ao direto: verifique se o microfone não está obstruído e use mais suavização acima de ~500 Hz.');
+    }
+    if (m.coh) {
+      const bad = new Uint8Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { w[i] *= ramp(m.coh[i], c.cohThr - 0.3, c.cohThr); bad[i] = m.coh[i] < c.cohThr ? 1 : 0; }
+      const mc = median(Array.from(m.coh).slice(iLo, iHi + 1)), bands = bandsBelow(bad, grid, iLo, iHi);
+      if (mc < c.cohThr) add('err', 'coh', 'Coerência baixa', `Coerência mediana ${mc.toFixed(2)} (mínimo ${c.cohThr}). Ruído, reverberação ou atraso errado: aumente o nível, use média mais lenta ou meça com sweep.`);
+      else if (bands.length) add('warn', 'coh', 'Coerência baixa em parte da faixa', `Abaixo de ${c.cohThr} em ${bands.join(', ')}. Esses trechos terão peso reduzido.`);
+    }
+    // Posições
+    if (m.spatialStd) {
+      const bad = new Uint8Array(grid.length);
+      for (let i = 0; i < grid.length; i++) { w[i] *= 1 - 0.75 * ramp(m.spatialStd[i], c.maxSpatial, c.maxSpatial * 2); bad[i] = m.spatialStd[i] > c.maxSpatial ? 1 : 0; }
+      const bands = bandsBelow(bad, grid, iLo, iHi);
+      if (bands.length) add('warn', 'pos', 'Resposta muda muito entre posições', `Desvio > ${c.maxSpatial} dB entre as ${m.positions} posições em ${bands.join(', ')}. O EQ será mais suave aí: corrigir um ponto pioraria os outros.`);
+    } else if (m.source === 'mic' && c.fLo < 300) add('info', 'one', 'Medição de uma posição só', 'Os modos de graves mudam a cada 30–50 cm. Meça 3 a 9 pontos ao redor da posição de escuta e use “Média das marcadas”.');
+    if (m.sourceFindings) for (const s of m.sourceFindings) if (s.sev !== 'info') add(s.sev === 'err' ? 'warn' : 'info', 'src-' + s.code, `${s.pos}: ${s.title}`, s.detail);
+    // Cancelamentos
+    const nulls = findNulls(m.db, grid);
+    for (let i = 0; i < grid.length; i++) if (nulls.mark[i]) w[i] = Math.min(w[i], 0.15);
+    const nIn = nulls.list.filter(n => n.f >= grid[iLo] && n.f <= grid[iHi]);
+    if (nIn.length) add('info', 'null', `${nIn.length} cancelamento(s) detectado(s)`, `Vales estreitos em ${nIn.slice(0, 5).map(n => fmtF(n.f)).join(', ')}: interferência entre a caixa e reflexões/limites. Não serão reforçados (EQ não preenche cancelamentos); mude a posição da caixa ou do ouvinte.`);
+    // Ambiente
+    if (c.room && c.room.V > 0 && q.rt) {
+      const mid = q.rt.filter(b => b.f >= 250 && b.f <= 1000 && b.t20).map(b => b.t20);
+      if (mid.length) { const t = mid.reduce((a, b) => a + b) / mid.length, fs_ = 2000 * Math.sqrt(t / c.room.V);
+        if (c.fHi > 4 * fs_) add('info', 'schroeder', `Faixa de EQ vai além da região modal`, `Frequência de Schroeder ≈ ${Math.round(fs_)} Hz. Acima de ~${Math.round(4 * fs_)} Hz a sala é “estatística”: prefira poucos filtros largos e suaves.`); }
+    }
+    // Suaviza o peso (evita degraus) e calcula a cobertura
+    const ws = smooth(Array.from(w, v => 10 * Math.log10(Math.max(v, 1e-4))), 12, grid).map(v => Math.pow(10, v / 10));
+    let cov = 0; for (let i = iLo; i <= iHi; i++) cov += ws[i] >= 0.5 ? 1 : 0; cov /= (iHi - iLo + 1);
+    if (cov < 0.6) add('warn', 'cov', 'Pouca faixa confiável', `Só ${(cov * 100).toFixed(0)}% da faixa de ajuste tem confiança adequada. O EQ calculado será parcial.`);
+    const nErr = F.filter(f => f.sev === 'err').length, nWarn = F.filter(f => f.sev === 'warn').length;
+    // ÍNDICE HEURÍSTICO (não é probabilidade nem percentual de confiança): base pela cobertura − penalidade por alerta.
+    const base = 100 * (0.4 + 0.6 * cov), score = Math.max(0, Math.min(100, Math.round(base - 25 * nErr - 7 * nWarn)));
+    const rating = score >= 75 ? 'Boa' : score >= 50 ? 'Aceitável — revise os alertas' : 'Insuficiente — refaça a medição';
+    F.sort((a, b) => ({ err: 0, warn: 1, info: 2 }[a.sev] - { err: 0, warn: 1, info: 2 }[b.sev]));
+    const components = { coverage: cov, base, errors: nErr, errPen: 25 * nErr, warnings: nWarn, warnPen: 7 * nWarn };
+    // critérios verificáveis, cada um com o valor medido e o limite usado (null = não medido nesta medição)
+    const sl = a => Array.from(a).slice(iLo, iHi + 1), crit = [];
+    crit.push({ name: 'SNR mediana na faixa', value: q.snr ? median(sl(q.snr)) : null, unit: 'dB', limit: `≥ ${c.minSnr}`, ok: q.snr ? median(sl(q.snr)) >= c.minSnr : null });
+    crit.push({ name: 'Repetibilidade entre sweeps (mediana)', value: q.repStd ? median(sl(q.repStd)) : null, unit: 'dB', limit: `≤ ${c.maxRep}`, ok: q.repStd ? median(sl(q.repStd)) <= c.maxRep : null });
+    crit.push({ name: 'Variação do atraso entre repetições', value: q.jitterMs !== undefined ? q.jitterMs : null, unit: 'ms', limit: '≤ 0,3', ok: q.jitterMs !== undefined ? q.jitterMs <= 0.3 : null });
+    crit.push({ name: 'Coerência mediana', value: m.coh ? median(sl(m.coh)) : null, unit: '', limit: `≥ ${c.cohThr}`, ok: m.coh ? median(sl(m.coh)) >= c.cohThr : null });
+    const rStrong = q.reflections && q.reflections.length ? Math.max(...q.reflections.map(r => r.db)) : null;
+    crit.push({ name: 'Reflexão mais forte (relativa ao direto)', value: q.reflections ? (rStrong ?? -Infinity) : null, unit: 'dB', limit: `≤ ${c.reflDb}`, ok: q.reflections ? !(rStrong > c.reflDb) : null });
+    crit.push({ name: 'Pico de entrada', value: q.peakIn !== undefined ? q.peakIn : null, unit: 'dBFS', limit: '−40 a −1', ok: q.peakIn !== undefined ? q.peakIn <= -1 && q.peakIn >= -40 : null });
+    if (m.spatialStd) crit.push({ name: 'Desvio entre posições (mediana)', value: median(sl(m.spatialStd)), unit: 'dB', limit: `≤ ${c.maxSpatial}`, ok: median(sl(m.spatialStd)) <= c.maxSpatial });
+    return { findings: F, weight: Float64Array.from(ws), noBoost: nulls.mark, nulls: nulls.list, score, rating, coverage: cov, components, criteria: crit };
+  }
+
+  function roomModes(L, W, H, fMax = 300) {
+    const out = [];
+    for (const [d, n0] of [[L, 'C'], [W, 'L'], [H, 'A']]) if (d > 0) for (let n = 1; n * 171.5 / d <= fMax; n++) out.push({ f: n * 171.5 / d, dim: n0, n });
+    return out.sort((a, b) => a.f - b.f);
+  }
+
+  // =====================================================================
+  // ---------- Resposta complexa (fase) e crossover multi-vias ----------
+  // =====================================================================
+  // Janela assimétrica: meia-Hann na esquerda (L amostras) e nos últimos 50 % da direita (R amostras)
+  function segLR(ir, start, L, R, TL = L) { // TL: comprimento da rampa de subida (o resto da parte esquerda fica plano)
+    const n = L + R, out = new Float64Array(n), N = ir.length, tr = Math.max(1, R >> 1);
+    for (let i = 0; i < n; i++) {
+      let w = 1;
+      if (i < TL) w = 0.5 - 0.5 * Math.cos(Math.PI * i / TL);
+      else if (i > n - tr) w = 0.5 - 0.5 * Math.cos(Math.PI * (n - i) / tr);
+      out[i] = ir[((start + i) % N + N) % N] * w;
+    }
+    return out;
+  }
+  // Resposta complexa na grade, com a referência de tempo deslocada em refShift amostras
+  function cplxOnGrid(seg, fs, grid, refShift) {
+    const N = Math.max(1 << 16, nextPow2(seg.length * 4));
+    const re = new Float64Array(N), im = new Float64Array(N); re.set(seg); fft(re, im);
+    const R = new Float64Array(grid.length), I = new Float64Array(grid.length);
+    for (let i = 0; i < grid.length; i++) {
+      const f = Math.min(grid[i], fs / 2 * 0.999), x = f * N / fs, k = Math.floor(x), t = x - k;
+      const r = re[k] + t * (re[k + 1] - re[k]), m = im[k] + t * (im[k + 1] - im[k]);
+      const ph = 2 * Math.PI * f * refShift / fs, c = Math.cos(ph), sn = Math.sin(ph);
+      R[i] = r * c - m * sn; I[i] = r * sn + m * c;
+    }
+    return { re: R, im: I };
+  }
+  // Janela dependente da frequência (FDW): ~"cycles" ciclos por frequência, de 3 ms a 384 ms.
+  // Fase referenciada ao pico da IR (pk); o tempo absoluto fica guardado em pk.
+  // Início do som: recua a partir do pico enquanto houver amostras acima de −20 dB do pico (lacunas de até 1 ms), até 40 ms.
+  // Em fontes de banda estreita (sub com passa-baixas íngreme) o pico vem vários ms depois do início da energia.
+  function onsetIndex(ir, pk, fs, relDb = -20, maxMs = 40) {
+    const N = ir.length, thr = Math.abs(ir[((pk % N) + N) % N]) * Math.pow(10, relDb / 20), gap = Math.round(fs * 0.001), lim = Math.round(fs * maxMs / 1000);
+    let on = pk;
+    for (;;) { let found = -1; for (let k = 1; k <= gap; k++) { const i = on - k; if (pk - i > lim) break; if (Math.abs(ir[((i % N) + N) % N]) >= thr) found = i; } if (found < 0) break; on = found; }
+    return on;
+  }
+  // comprimento (s) do lado direito da janela dependente da frequência usada em f
+  const fdwLength = (f, cycles = 8) => Math.min(0.384, Math.max(0.003, cycles / f));
+  function fdwResponse(ir, pk, fs, cycles = 8, grid = GRID) {
+    // lado esquerdo: do início do som − 1 ms até o pico (mínimo 2 ms), com rampa de 1 ms antes do início do som
+    const on = onsetIndex(ir, pk, fs), TL = Math.round(fs * 0.001), L = Math.max(Math.round(fs * 0.002), pk - on + TL), Ws = [];
+    for (let j = 0; j < 8; j++) Ws.push(0.003 * Math.pow(2, j));
+    const resp = Ws.map(w => cplxOnGrid(segLR(ir, pk - L, L, Math.round(w * fs), Math.min(TL, L)), fs, grid, L));
+    const re = new Float64Array(grid.length), im = new Float64Array(grid.length);
+    for (let i = 0; i < grid.length; i++) {
+      const Ld = fdwLength(grid[i], cycles);
+      const u = Math.log2(Ld / Ws[0]), j = Math.min(6, Math.floor(u)), t = u - j;
+      re[i] = resp[j].re[i] * (1 - t) + resp[j + 1].re[i] * t;
+      im[i] = resp[j].im[i] * (1 - t) + resp[j + 1].im[i] * t;
+    }
+    return { re, im };
+  }
+
+  // ---- filtros de crossover (Butterworth / Linkwitz-Riley) como seções biquad ----
+  function firstOrder(kind, fc, fs) {
+    const K = Math.tan(Math.PI * fc / fs), a1 = (K - 1) / (K + 1);
+    return kind === 'LP' ? { b0: K / (1 + K), b1: K / (1 + K), b2: 0, a1, a2: 0 } : { b0: 1 / (1 + K), b1: -1 / (1 + K), b2: 0, a1, a2: 0 };
+  }
+  function butterSections(kind, n, fc, fs) {
+    const out = [];
+    for (let k = 1; k <= Math.floor(n / 2); k++) out.push(rbj(kind, fc, 1 / (2 * Math.cos((2 * k - 1) * Math.PI / (2 * n))), fs));
+    if (n % 2) out.push(firstOrder(kind, fc, fs));
+    return out;
+  }
+  // type: LR12, LR24, LR48, BW12, BW18, BW24 (dB/oitava)
+  function xoSections(kind, type, fc, fs) {
+    if (!type || !fc) return [];
+    const fam = type.slice(0, 2), ord = parseInt(type.slice(2), 10) / 6;
+    if (fam === 'LR') { const h = butterSections(kind, ord / 2, fc, fs); return [...h, ...h]; }
+    return butterSections(kind, ord, fc, fs);
+  }
+  function sectionsCx(secs, fs, grid = GRID) {
+    const re = new Float64Array(grid.length).fill(1), im = new Float64Array(grid.length);
+    for (const c of secs) for (let i = 0; i < grid.length; i++) {
+      const w = 2 * Math.PI * Math.min(grid[i], fs * 0.4999) / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+      const nr = c.b0 + c.b1 * c1 + c.b2 * c2, ni = -(c.b1 * s1 + c.b2 * s2), dr = 1 + c.a1 * c1 + c.a2 * c2, di = -(c.a1 * s1 + c.a2 * s2);
+      const d = dr * dr + di * di, hr = (nr * dr + ni * di) / d, hi = (ni * dr - nr * di) / d;
+      const r = re[i] * hr - im[i] * hi; im[i] = re[i] * hi + im[i] * hr; re[i] = r;
+    }
+    return { re, im };
+  }
+  // Remove da medição o filtro de proteção usado no DSP durante a medição (divisão complexa, limitada a +30 dB)
+  function deembed(cx, type, fc, fs, grid = GRID) {
+    if (!type || type === 'none' || !fc) return { re: Float64Array.from(cx.re), im: Float64Array.from(cx.im) };
+    const F = sectionsCx(xoSections('HP', type, fc, fs), fs, grid), re = new Float64Array(grid.length), im = new Float64Array(grid.length), floor = Math.pow(10, -30 / 20);
+    for (let i = 0; i < grid.length; i++) {
+      let fr = F.re[i], fi = F.im[i]; const m = Math.hypot(fr, fi); if (m < floor) { fr *= floor / m; fi *= floor / m; }
+      const d = fr * fr + fi * fi; re[i] = (cx.re[i] * fr + cx.im[i] * fi) / d; im[i] = (cx.im[i] * fr - cx.re[i] * fi) / d;
+    }
+    return { re, im };
+  }
+  const cxDb = (re, im) => Array.from(re, (r, i) => 10 * Math.log10(r * r + im[i] * im[i] + 1e-30));
+
+  /* Projeto do crossover.
+   * ways (do grave para o agudo): [{name, kind, re, im (fase ref. ao pico), pk (amostras), fs, safeLo, safeHi, q?:{thdR, snr}}]
+   * o: {target (forma do alvo em dB, sem nível), slopes:['LR24',...], delayRange (ms), allowInvert, peqMax, maxBoost, eqFs} */
+  // Projeto do crossover. Com o.asym (padrão), calcula duas soluções completas: com cortes iguais nos dois lados e com cortes
+  // independentes (A7). Fica com a assimétrica só se o custo GLOBAL da soma final (depois de EQ, arredondamento e refino) cair ≥ 0,02.
+  function designCrossover(ways, o, grid = GRID) {
+    const sym = designCore(ways, { ...o, _asym: false }, grid);
+    sym.cost.assimetria = { testada: false };
+    if (o.asym === false) return sym;
+    const asy = designCore(ways, { ...o, _asym: true }, grid);
+    const J = r => r.cost.pesos.alvo * r.cost.global.termos.alvo + r.cost.pesos.coer * r.cost.global.termos.coer;
+    const info = { testada: true, simetrico: J(sym), assimetrico: J(asy), usouAssimetrico: asy.pairs.some(p => p.asym) && J(asy) < J(sym) - 0.02 };
+    const r = info.usouAssimetrico ? asy : sym; r.cost.assimetria = info;
+    if (!info.usouAssimetrico) r.pairs.forEach(p => { p.asym = false; });
+    return r;
+  }
+  function designCore(ways, o, grid = GRID) {
+    const n = ways.length, fs = o.eqFs || 48000, NG = grid.length;
+    const idx = f => Math.max(0, Math.min(NG - 1, Math.round(Math.log2(f / grid[0]) * PPO)));
+    const W = Float64Array.from(grid, f => 2 * Math.PI * f);
+    const mag = ways.map(w => smooth(cxDb(w.re, w.im), 3, grid));
+    // 1) nível de cada via e faixa utilizável (dentro dos limites seguros, sem queda > 6 dB e sem THD > 5 %)
+    const P = [], uLo = [], uHi = [];
+    ways.forEach((w, k) => {
+      const core = []; for (let i = idx(w.safeLo * 1.25); i <= idx(w.safeHi / 1.25); i++) core.push(mag[k][i] - o.target[i]);
+      P[k] = median(core);
+      const ok = i => mag[k][i] - o.target[i] >= P[k] - 6 && !(w.q && w.q.thdR && w.q.thdR[i] < 26 && (!w.q.snr || w.q.snr[i] > 25));
+      const a = idx(w.safeLo), b = idx(w.safeHi); let c = idx(Math.sqrt(w.safeLo * w.safeHi));
+      if (!ok(c)) { let best = c, bv = -1e9; for (let i = a; i <= b; i++) if (mag[k][i] - o.target[i] > bv) { bv = mag[k][i] - o.target[i]; best = i; } c = best; }
+      let lo = c; while (lo > a && ok(lo - 1)) lo--;
+      let hi = c; while (hi < b && ok(hi + 1)) hi++;
+      uLo[k] = grid[lo]; uHi[k] = grid[hi];
+    });
+    const Lsys = Math.min(...P), T = Float64Array.from(o.target, v => v + Lsys);
+    const cfg = ways.map((w, k) => ({ hp: null, lp: null, gain: Lsys - P[k], pol: 1, peq: [], delay: 0 }));
+    // pesos da função de custo (todos os termos em dB; o desempate em dB por ms). Mostrados no app junto com o valor de cada termo.
+    const Wt = { alvo: 1, coer: 0.7, desempate: 0.15, centro: 2.5, buraco: 3, assim: 0.6, ...(o.costW || {}) };
+
+    const proc = (k, c) => {
+      const w = ways[k];
+      const secs = [...xoSections('HP', c.hp && c.hp.type, c.hp && c.hp.fc, fs), ...xoSections('LP', c.lp && c.lp.type, c.lp && c.lp.fc, fs),
+        ...(c.peq || []).filter(f => f.enabled !== false).map(f => biquad(f.type, f.fc, f.gain, f.q, fs))];
+      const F = sectionsCx(secs, fs, grid), g = Math.pow(10, c.gain / 20) * c.pol, t = (w.pk / w.fs - ways[0].pk / ways[0].fs) + c.delay;
+      const re = new Float64Array(NG), im = new Float64Array(NG);
+      for (let i = 0; i < NG; i++) {
+        const hr = w.re[i] * F.re[i] - w.im[i] * F.im[i], hi = w.re[i] * F.im[i] + w.im[i] * F.re[i];
+        const ph = -W[i] * t, cs = Math.cos(ph), sn = Math.sin(ph);
+        re[i] = g * (hr * cs - hi * sn); im[i] = g * (hr * sn + hi * cs);
+      }
+      return { re, im };
+    };
+    // 2) alinhamento de um par: procura atraso (e polaridade) que torna a soma coerente em torno do corte
+    // atraso de grupo (s) perto de fc: −dφ/dω médio em ±1/6 oitava, a partir da fase entre pontos vizinhos (sem desembrulhar)
+    const groupDelay = (x, fc) => { const a = idx(fc / Math.pow(2, 1 / 6)), b = idx(fc * Math.pow(2, 1 / 6)); let s = 0, wsum = 0;
+      for (let i = a; i < b; i++) { const r = x.re[i + 1] * x.re[i] + x.im[i + 1] * x.im[i], m = x.im[i + 1] * x.re[i] - x.re[i + 1] * x.im[i], w = Math.hypot(x.re[i], x.im[i]);
+        s += w * (-Math.atan2(m, r) / (W[i + 1] - W[i])); wsum += w; } return wsum ? s / wsum : 0; };
+    // tRef: atraso que iguala os atrasos de grupo das duas vias no corte. Só desempata soluções a ~meio ciclo de distância
+    // (não usa o pico do impulso: vias de bandas diferentes têm picos em tempos diferentes mesmo alinhadas).
+    function align(a, b, fc, center, range, pols, step) {
+      const tRef = groupDelay(a, fc) - groupDelay(b, fc);
+      const i0 = idx(fc / 3), i1 = idx(fc * 3), M = i1 - i0 + 1;
+      const ma = new Float64Array(M), mb = new Float64Array(M), wn = new Float64Array(M); let sw = 0;
+      for (let j = 0; j < M; j++) { const i = i0 + j; ma[j] = Math.hypot(a.re[i], a.im[i]); mb[j] = Math.hypot(b.re[i], b.im[i]); }
+      // peso da coerência: gaussiana em log f centrada no corte (σ ≈ 0,6 oit). Testado contra o peso pela sobreposição de energia
+      // das duas vias: piorou o caso PA2 de 0,17 para 0,24 dB RMS (testes/verificar.js), por isso ficou a gaussiana.
+      for (let j = 0; j < M; j++) { const l = Math.log2(grid[i0 + j] / fc); wn[j] = Math.exp(-l * l / 0.72); sw += wn[j]; }
+      const sab = Float64Array.from(ma, (v, j) => 20 * Math.log10(v + mb[j] + 1e-12)), K = 10 / Math.LN10;
+      // custo para os dois sinais de polaridade de uma vez, com cos/sin de −ω·τ já calculados (C, S)
+      const evalCS = (C, S, tau, out) => {
+        let sdP = 0, slP = 0, sdN = 0, slN = 0;
+        for (let j = 0; j < M; j++) {
+          const i = i0 + j, br = b.re[i] * C[j] - b.im[i] * S[j], bi = b.re[i] * S[j] + b.im[i] * C[j], ar = a.re[i], ai = a.im[i];
+          const LP = K * Math.log((ar + br) ** 2 + (ai + bi) ** 2 + 1e-24), LN = K * Math.log((ar - br) ** 2 + (ai - bi) ** 2 + 1e-24);
+          let d = LP - T[i], l = LP - sab[j]; sdP += d * d; slP += wn[j] * l * l;
+          d = LN - T[i]; l = LN - sab[j]; sdN += d * d; slN += wn[j] * l * l;
+        }
+        const dt = Math.abs(tau - tRef) * 1000;
+        out[0] = { alvo: Math.sqrt(sdP / M), coer: Math.sqrt(slP / sw), desempate: dt }; out[1] = { alvo: Math.sqrt(sdN / M), coer: Math.sqrt(slN / sw), desempate: dt };
+      };
+      const J = t => Wt.alvo * t.alvo + Wt.coer * t.coer + Wt.desempate * t.desempate;
+      const C = new Float64Array(M), S = new Float64Array(M), out = [null, null];
+      const evalAt = (tau, pol) => { for (let j = 0; j < M; j++) { const ph = -W[i0 + j] * tau; C[j] = Math.cos(ph); S[j] = Math.sin(ph); } evalCS(C, S, tau, out); return terms ? out[pol > 0 ? 0 : 1] : J(out[pol > 0 ? 0 : 1]); };
+      let terms = false, best = null;
+      { // varredura do atraso com rotação incremental (sem cos/sin por passo); renormaliza a cada 64 passos
+        const t0 = center - range, nS = Math.floor((2 * range + 1e-12) / step), rc = new Float64Array(M), rs = new Float64Array(M);
+        for (let j = 0; j < M; j++) { const ph = -W[i0 + j] * t0, dp = -W[i0 + j] * step; C[j] = Math.cos(ph); S[j] = Math.sin(ph); rc[j] = Math.cos(dp); rs[j] = Math.sin(dp); }
+        for (let s = 0; s <= nS; s++) {
+          const tau = t0 + s * step;
+          if (s && s % 64 === 0) for (let j = 0; j < M; j++) { const ph = -W[i0 + j] * tau; C[j] = Math.cos(ph); S[j] = Math.sin(ph); }
+          evalCS(C, S, tau, out);
+          for (const pol of pols) { const c = J(out[pol > 0 ? 0 : 1]); if (!best || c < best.cost) best = { tau, pol, cost: c }; }
+          for (let j = 0; j < M; j++) { const c = C[j] * rc[j] - S[j] * rs[j]; S[j] = C[j] * rs[j] + S[j] * rc[j]; C[j] = c; }
+        }
+      }
+      for (let tau = best.tau - step; tau <= best.tau + step; tau += step / 10) { const c = evalAt(tau, best.pol); if (c < best.cost) best = { tau, pol: best.pol, cost: c }; }
+      terms = true; best.terms = evalAt(best.tau, best.pol);
+      return best;
+    }
+    const pairInfo = (k, fc) => { // diferença de fase e perda de soma no corte
+      const a = proc(k, cfg[k]), b = proc(k + 1, cfg[k + 1]), i = idx(fc);
+      const pa = Math.atan2(a.im[i], a.re[i]), pb = Math.atan2(b.im[i], b.re[i]);
+      let d = (pb - pa) * 180 / Math.PI; d = ((d + 540) % 360) - 180;
+      const ma = Math.hypot(a.re[i], a.im[i]), mb = Math.hypot(b.re[i], b.im[i]), ms = Math.hypot(a.re[i] + b.re[i], a.im[i] + b.im[i]);
+      return { phaseDiff: d, sumLoss: 20 * Math.log10(ms / (ma + mb + 1e-12)), levelDiff: 20 * Math.log10((ma + 1e-12) / (mb + 1e-12)) };
+    };
+    const pols = o.allowInvert ? [1, -1] : [1], R = (o.delayRange || 5) / 1000;
+    const pairs = [];
+    // 3) corte + inclinação + atraso de cada par (do grave para o agudo)
+    for (let k = 0; k < n - 1; k++) {
+      const A = k, B = k + 1; let best = null;
+      const fx = (o.fixed && o.fixed[k]) || {}; // corte/inclinação fixados pelo usuário
+      const SLOPE_PEN = { LR24: 0, LR48: 0.15, BW24: 0.35, LR12: 0.45, BW18: 0.5, BW12: 0.6 };
+      for (const type of (fx.type ? [fx.type] : o.slopes)) {
+        const ord = parseInt(type.slice(2), 10) / 6, fac = ord <= 2 ? 1.4 : ord >= 8 ? 0.85 : 1; // inclinação suave exige corte mais alto para a via de cima
+        const fLo = Math.max(uLo[B], ways[B].safeLo * fac), fHi = Math.min(uHi[A], ways[A].safeHi), gap = fLo > fHi;
+        const cands = []; if (fx.fc) cands.push(fx.fc); else if (gap) cands.push(Math.sqrt(fLo * fHi)); else for (let f = fLo; f <= fHi * 1.0001; f *= Math.pow(2, 1 / 12)) cands.push(f);
+        const ctr = Math.sqrt(fLo * fHi), half = Math.max(0.25, Math.abs(Math.log2(fHi / fLo)) / 2);
+        for (const fc of cands) {
+          const a = proc(A, { ...cfg[A], lp: { type, fc } }), b = proc(B, { ...cfg[B], hp: { type, fc }, delay: 0, pol: 1 });
+          const r = align(a, b, fc, 0, R, pols, 0.00002);
+          const pen = { centro: fx.fc ? 0 : Wt.centro * Math.pow(Math.log2(fc / ctr) / half, 2), buraco: gap && !fx.fc ? Wt.buraco : 0, inclinacao: SLOPE_PEN[type] || 0, assimetria: 0 };
+          const cost = r.cost + pen.centro + pen.buraco + pen.inclinacao; // prefere o corte longe dos limites e LR24
+          if (!best || cost < best.cost) best = { cost, fc, lpFc: fc, hpFc: fc, type, lpType: type, hpType: type, tau: r.tau, pol: r.pol, gap, fLo, fHi, terms: r.terms, pen, ctr, half };
+        }
+      }
+      // 3b) cortes assimétricos (A7): passa-baixas e passa-altas com frequências (até ±1/3 oit) e inclinações independentes.
+      // Só troca a solução simétrica se o custo total, já com a penalidade de assimetria, cair pelo menos 0,05.
+      // Segurança: o passa-altas da via de cima nunca desce abaixo do limite usado na busca simétrica para aquela inclinação.
+      if (o._asym && !fx.fc && !best.gap) {
+        const sym = best, types = fx.type ? [fx.type] : o.slopes, steps = [-4, -2, 0, 2, 4].map(j => Math.pow(2, j / 12)), cache = new Map();
+        const pc = (key, f) => { if (!cache.has(key)) cache.set(key, f()); return cache.get(key); };
+        for (const lt of types) for (const ht of types) for (const sl of steps) for (const sh of steps) {
+          if (lt === ht && sl === sh) continue;
+          const lpFc = sym.fc * sl, hpFc = sym.fc * sh, ordH = parseInt(ht.slice(2), 10) / 6, facH = ordH <= 2 ? 1.4 : ordH >= 8 ? 0.85 : 1;
+          if (hpFc < Math.max(uLo[B], ways[B].safeLo * facH) * 0.9999 || lpFc > Math.min(uHi[A], ways[A].safeHi) * 1.0001) continue;
+          const fcm = Math.sqrt(lpFc * hpFc), a = pc('a' + lt + sl, () => proc(A, { ...cfg[A], lp: { type: lt, fc: lpFc } })), b = pc('b' + ht + sh, () => proc(B, { ...cfg[B], hp: { type: ht, fc: hpFc }, delay: 0, pol: 1 }));
+          const r = align(a, b, fcm, sym.tau, 0.0006, pols, 0.00002);
+          const pen = { centro: Wt.centro * Math.pow(Math.log2(fcm / sym.ctr) / sym.half, 2), buraco: 0, inclinacao: ((SLOPE_PEN[lt] || 0) + (SLOPE_PEN[ht] || 0)) / 2, assimetria: Wt.assim * Math.abs(Math.log2(lpFc / hpFc)) * 3 + (lt !== ht ? 0.1 : 0) };
+          const cost = r.cost + pen.centro + pen.inclinacao + pen.assimetria;
+          if (cost < best.cost - (best === sym ? 0.05 : 0)) best = { ...sym, cost, fc: fcm, lpFc, hpFc, lpType: lt, hpType: ht, type: lt, tau: r.tau, pol: r.pol, terms: r.terms, pen, symCost: sym.cost };
+        }
+      }
+      cfg[A].lp = { type: best.lpType, fc: best.lpFc }; cfg[B].hp = { type: best.hpType, fc: best.hpFc };
+      cfg[B].delay = best.tau; cfg[B].pol = best.pol;
+      pairs.push({ a: A, b: B, fc: best.fc, type: best.type, lpType: best.lpType, hpType: best.hpType, lpFc: best.lpFc, hpFc: best.hpFc,
+        asym: best.lpFc !== best.hpFc || best.lpType !== best.hpType, symCost: best.symCost, gap: best.gap, range: [best.fLo, best.fHi],
+        cost: { total: best.cost, termos: best.terms, penalidades: best.pen },
+        arrivalMs: (ways[B].pk / ways[B].fs - ways[A].pk / ways[A].fs) * 1000 });
+    }
+    // 4) EQ de cada via para seguir o alvo acústico (alvo × filtro de crossover ideal)
+    if (o.peqMax > 0) ways.forEach((w, k) => {
+      // o driver deve ser plano (no nível do alvo) dentro da sua banda; o filtro elétrico faz a inclinação acústica
+      const meas = smooth(cxDb(w.re, w.im).map(v => v + cfg[k].gain), 6, grid), tgt = T;
+      const lo = Math.max(w.safeLo, cfg[k].hp ? cfg[k].hp.fc * 0.9 : 20), hi = Math.min(w.safeHi, cfg[k].lp ? cfg[k].lp.fc * 1.1 : 20000);
+      if (hi / lo < 1.5) return;
+      const r = autoEQ(meas, tgt, { fs, fLo: lo, fHi: hi, maxFilters: o.peqMax, maxBoost: o.maxBoost, overallBoost: o.maxBoost, maxCut: -12, flatness: 1,
+        allowNarrow: false, qCapLF: o.peqQCapLF || 2, varyQ: true, allowLS: false, allowHS: false, shelfMax: 6, restrictToCrossings: false, weight: w.weight }, grid);
+      cfg[k].peq = r.filters;
+    });
+    // 4b) arredonda para valores digitáveis no processador antes do ajuste final de fase (a previsão usa os valores arredondados)
+    const L = o.limits;
+    if (L) cfg.forEach((c, k) => {
+      c.gain = Math.round(c.gain / L.gainStep) * L.gainStep;
+      c.peq = quantizePeq(c.peq, L);
+      if (c.hp) c.hp = { ...c.hp, fc: sig3(c.hp.fc) }; if (c.lp) c.lp = { ...c.lp, fc: sig3(c.lp.fc) };
+    });
+    if (L) pairs.forEach(p => { p.lpFc = cfg[p.a].lp.fc; p.hpFc = cfg[p.b].hp.fc; p.fc = p.lpFc === p.hpFc ? p.lpFc : Math.sqrt(p.lpFc * p.hpFc);
+    });
+    // 5) reajuste fino dos atrasos com EQ aplicado (o EQ também mexe na fase)
+    for (let k = 0; k < n - 1; k++) {
+      const a = proc(k, cfg[k]), b = proc(k + 1, { ...cfg[k + 1], delay: 0, pol: 1 });
+      const r = align(a, b, pairs[k].fc, cfg[k + 1].delay, 0.0003, [cfg[k + 1].pol], 0.00001);
+      cfg[k + 1].delay = r.tau;
+    }
+    // 5b) refino global (seção 5 da auditoria): todos os delays juntos, minimizando o erro da soma COMPLETA em relação ao alvo
+    // + a perda de coerência em todas as sobreposições. Só aceita se o custo global cair.
+    const base = ways.map((w, k) => proc(k, { ...cfg[k], delay: 0 })), gLo = idx(Math.max(20, uLo[0])), gHi = idx(Math.min(20000, uHi[n - 1]));
+    const globalJ = (dl, parts) => {
+      const S = base.map((p, k) => { const re = new Float64Array(NG), im = new Float64Array(NG);
+        for (let i = gLo; i <= gHi; i++) { const ph = -W[i] * dl[k], cs = Math.cos(ph), sn = Math.sin(ph); re[i] = p.re[i] * cs - p.im[i] * sn; im[i] = p.re[i] * sn + p.im[i] * cs; } return { re, im }; });
+      let sd = 0, sl = 0, sw = 0;
+      for (let i = gLo; i <= gHi; i++) {
+        let sr = 0, si = 0, ar = 0, mx = 0, m2 = 0; for (const x of S) { sr += x.re[i]; si += x.im[i]; const m = Math.hypot(x.re[i], x.im[i]); ar += m; if (m > mx) { m2 = mx; mx = m; } else if (m > m2) m2 = m; }
+        const ms = Math.hypot(sr, si) + 1e-12; sd += (20 * Math.log10(ms) - T[i]) ** 2;
+        const w = m2 / (mx + 1e-12) >= 0.1 ? 4 * mx * m2 / (mx + m2) ** 2 : 0; if (w) { sl += w * (20 * Math.log10(ms / (ar + 1e-12))) ** 2; sw += w; }
+      }
+      const t = { alvo: Math.sqrt(sd / (gHi - gLo + 1)), coer: sw ? Math.sqrt(sl / sw) : 0 };
+      return parts ? t : Wt.alvo * t.alvo + Wt.coer * t.coer;
+    };
+    let dl = cfg.map(c => c.delay); const J0 = globalJ(dl); let Jb = J0;
+    for (let pass = 0; pass < 3; pass++) for (let k = 1; k < n; k++) for (let d = -0.0002; d <= 0.0002 + 1e-12; d += 0.00001) {
+      if (!d) continue; const t = dl.slice(); t[k] += d; const J = globalJ(t); if (J < Jb - 1e-4) { Jb = J; dl = t; } }
+    const globalRefine = { antes: J0, depois: Jb, mudou: dl.some((v, k) => Math.abs(v - cfg[k].delay) > 1e-6), deltaMs: dl.map((v, k) => (v - cfg[k].delay) * 1000) };
+    dl.forEach((v, k) => { cfg[k].delay = v; });
+    if (L) { const d0 = Math.min(...cfg.map(c => c.delay)), st = L.delayStep / 1000; cfg.forEach(c => { c.delay = d0 + Math.round((c.delay - d0) / st) * st; }); }
+    globalRefine.termos = globalJ(cfg.map(c => c.delay), true);
+    pairs.forEach(p => Object.assign(p, pairInfo(p.a, p.fc)));
+    // 6) resultado: atrasos não negativos, respostas processadas e soma
+    const procs = ways.map((w, k) => proc(k, cfg[k]));
+    const sum = { re: new Float64Array(NG), im: new Float64Array(NG) };
+    procs.forEach(p => { for (let i = 0; i < NG; i++) { sum.re[i] += p.re[i]; sum.im[i] += p.im[i]; } });
+    const dmin = Math.min(...cfg.map(c => c.delay));
+    const out = cfg.map((c, k) => ({ name: ways[k].name, hp: c.hp, lp: c.lp, gain: c.gain, pol: c.pol, delayMs: (c.delay - dmin) * 1000, peq: c.peq }));
+    const lo = idx(Math.max(20, uLo[0])), hi = idx(Math.min(20000, uHi[n - 1])); let sd = 0;
+    const sdb = smooth(cxDb(sum.re, sum.im), 6, grid);
+    for (let i = lo; i <= hi; i++) sd += (sdb[i] - T[i]) ** 2;
+    const headroom = cfg.map(c => { const e = eqDb(c.peq || [], fs, grid); let mx = 0; for (let i = 0; i < NG; i++) if (e[i] > mx) mx = e[i]; return mx; });
+    const cost = { pesos: Wt, global: globalRefine, headroomDb: headroom, nFiltros: cfg.reduce((s, c) => s + (c.peq || []).length, 0), espacial: null };
+    return { cost, ways: out, pairs, usable: ways.map((w, k) => ({ lo: uLo[k], hi: uHi[k], level: P[k] })), Lsys, target: T, procs, sum,
+      flatness: Math.sqrt(sd / (hi - lo + 1)), raw: ways.map(w => ({ re: w.re, im: w.im, shift: w.pk / w.fs - ways[0].pk / ways[0].fs })) };
+  }
+
+  // ---------------- Perfil do processador dbx DriveRack PA2 (limites do manual) ----------------
+  const PA2 = { maxWays: 3, delayMax: 10, delayStep: 0.02, gainStep: 0.1, peqMax: 8, peqGain: 12, qMin: 0.1, qMax: 15.9, fs: 48000 };
+  const sig3 = f => +f.toPrecision(3);
+  const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
+  const quantizePeq = (fl, L) => fl.map(f => ({ ...f, fc: clampTo(sig3(f.fc), 20, 20000), gain: Math.round(clampTo(f.gain, -L.peqGain, L.peqGain) * 10) / 10, q: Math.round(clampTo(f.q, L.qMin, L.qMax) * 100) / 100 }));
+  const pa2Bells = fl => fl.map((f, i) => `  BAND ${i + 1}: TYPE BELL · FREQUENCY ${f.fc} Hz · GAIN ${f.gain > 0 ? '+' : ''}${f.gain.toFixed(1)} dB · Q ${f.q.toFixed(2)}`);
+  const pa2Bands = n => n === 2 ? ['LOW', 'HIGH'] : ['LOW', 'MID', 'HIGH'];
+  const PA2_NOTE = 'Se o PA2 não tiver o valor exato, use o mais próximo. Depois meça de novo para conferir.';
+  function exportPA2Xover(res, meta) {
+    const T = ['dbx DriveRack PA2 — folha de ajuste (AutoEQ Meter)', meta, `Configuração de saída: ${res.ways.length} vias`, ''], B = pa2Bands(res.ways.length);
+    const t = f => f.type.replace(/(LR|BW)/, '$1 ');
+    res.ways.forEach((w, k) => {
+      T.push(`== ${B[k]} (${w.name}) ==`, ' XOVER', `  HP FREQUENCY: ${w.hp ? w.hp.fc + ' Hz · HP TYPE: ' + t(w.hp) : 'OUT (ou o subsônico recomendado pelo fabricante da caixa)'}`,
+        `  LP FREQUENCY: ${w.lp ? w.lp.fc + ' Hz · LP TYPE: ' + t(w.lp) : 'OUT'}`, `  GAIN: ${w.gain.toFixed(1)} dB`, `  POLARITY: ${w.pol < 0 ? 'INVERTED' : 'NORMAL'}`,
+        ` ${B[k]} DELAY: ${w.delayMs > 0.001 ? 'ON · LENGTH ' + w.delayMs.toFixed(2) + ' ms' : '0 ms'}`, ` ${B[k]} PEQ: ${w.peq.length ? 'ON' : 'sem filtros'}`, ...pa2Bells(w.peq), '');
+    });
+    res.pairs.forEach(p => T.push(`Corte ${B[p.a]}/${B[p.b]} em ${p.fc} Hz: diferença de fase prevista ${p.phaseDiff.toFixed(0)}°`));
+    T.push(`Planura prevista: ±${res.flatness.toFixed(1)} dB (RMS)`, '', PA2_NOTE);
+    return T.join('\n') + '\n';
+  }
+  function exportPA2Room(filters, note) {
+    const on = filters.filter(f => f.enabled !== false);
+    if (on.some(f => f.type !== 'PK')) throw new Error('o PA2 define shelves por inclinação, não por Q. Use só filtros PK.');
+    if (on.length > PA2.peqMax) throw new Error(`o PA2 tem ${PA2.peqMax} bandas e há ${on.length} filtros ativos. Recalcule com no máximo ${PA2.peqMax}.`);
+    if (on.some(f => Math.abs(f.gain) > PA2.peqGain + 0.05)) throw new Error(`o PA2 aceita no máximo ±${PA2.peqGain} dB por banda. Recalcule com esse limite.`);
+    return ['dbx DriveRack PA2 — EQ de sala (AutoEQ Meter)', ...(note ? [note] : []), 'Menu: AUTOEQ PEQ (entrada, antes do crossover) · PEQ ON', '', ...pa2Bells(quantizePeq(on, PA2)), '', PA2_NOTE].join('\n') + '\n';
+  }
+
+  function exportXoverText(res, meta) {
+    const nm = t => ({ LR12: 'Linkwitz-Riley 12 dB/oit', LR24: 'Linkwitz-Riley 24 dB/oit', LR48: 'Linkwitz-Riley 48 dB/oit', BW12: 'Butterworth 12 dB/oit', BW18: 'Butterworth 18 dB/oit', BW24: 'Butterworth 24 dB/oit' }[t] || t);
+    const L = ['AutoEQ Meter — ajuste de crossover', meta, ''];
+    res.ways.forEach(w => {
+      L.push(`== ${w.name} ==`);
+      L.push(`  Passa-altas (HPF): ${w.hp ? `${w.hp.fc.toFixed(0)} Hz, ${nm(w.hp.type)}` : '— (sem)'}`);
+      L.push(`  Passa-baixas (LPF): ${w.lp ? `${w.lp.fc.toFixed(0)} Hz, ${nm(w.lp.type)}` : '— (sem)'}`);
+      L.push(`  Ganho: ${w.gain.toFixed(1)} dB`);
+      L.push(`  Delay: ${w.delayMs.toFixed(3)} ms (${(w.delayMs * 34.3).toFixed(1)} cm)`);
+      L.push(`  Polaridade: ${w.pol < 0 ? 'INVERTIDA' : 'normal'}`);
+      if (w.peq.length) { L.push('  EQ paramétrico:'); w.peq.forEach((f, i) => L.push(`    ${i + 1}. ${f.type} ${f.fc.toFixed(1)} Hz  ${f.gain.toFixed(1)} dB  Q ${f.q.toFixed(2)}`)); }
+      L.push('');
+    });
+    L.push('== Cruzamentos ==');
+    res.pairs.forEach(p => L.push(`  ${res.ways[p.a].name} / ${res.ways[p.b].name}: ${p.fc.toFixed(0)} Hz ${p.type} · diferença de fase no corte ${p.phaseDiff.toFixed(0)}° · soma ${p.sumLoss.toFixed(1)} dB em relação à soma ideal${p.gap ? ' · ATENÇÃO: os alto-falantes não se sobrepõem bem nessa região' : ''}`));
+    L.push(`  Planura prevista da soma: ±${res.flatness.toFixed(1)} dB (RMS) em relação ao alvo`);
+    return L.join('\n') + '\n';
+  }
+  function exportXoverCamilla(res) {
+    const camT = (kind, t) => t.startsWith('LR') ? { type: kind === 'HP' ? 'LinkwitzRileyHighpass' : 'LinkwitzRileyLowpass', order: parseInt(t.slice(2), 10) / 6 }
+      : { type: kind === 'HP' ? 'ButterworthHighpass' : 'ButterworthLowpass', order: parseInt(t.slice(2), 10) / 6 };
+    const pt = { PK: 'Peaking', LS: 'Lowshelf', HS: 'Highshelf' };
+    const L = ['# AutoEQ Meter — crossover (um lado). Entrada: canal 0; via N sai no canal N.', 'mixers:', '  split:', `    channels: {in: 2, out: ${res.ways.length}}`, '    mapping:'];
+    res.ways.forEach((_, k) => L.push(`      - dest: ${k}`, '        sources:', '          - {channel: 0, gain: 0, inverted: false}'));
+    L.push('filters:'); const names = res.ways.map(() => []);
+    res.ways.forEach((w, k) => {
+      const id = `v${k + 1}`;
+      for (const [kind, f] of [['HP', w.hp], ['LP', w.lp]]) if (f) { const c = camT(kind, f.type); L.push(`  ${id}_${kind.toLowerCase()}:`, '    type: BiquadCombo', '    parameters:', `      type: ${c.type}`, `      freq: ${f.fc.toFixed(1)}`, `      order: ${c.order}`); names[k].push(`${id}_${kind.toLowerCase()}`); }
+      w.peq.forEach((f, i) => { L.push(`  ${id}_peq${i + 1}:`, '    type: Biquad', '    parameters:', `      type: ${pt[f.type]}`, `      freq: ${f.fc.toFixed(1)}`, `      gain: ${f.gain.toFixed(2)}`, `      q: ${f.q.toFixed(3)}`); names[k].push(`${id}_peq${i + 1}`); });
+      L.push(`  ${id}_gain:`, '    type: Gain', '    parameters:', `      gain: ${w.gain.toFixed(2)}`, `      inverted: ${w.pol < 0}`); names[k].push(`${id}_gain`);
+      L.push(`  ${id}_delay:`, '    type: Delay', '    parameters:', `      delay: ${w.delayMs.toFixed(3)}`, '      unit: ms'); names[k].push(`${id}_delay`);
+    });
+    L.push('pipeline:', '  - type: Mixer', '    name: split');
+    res.ways.forEach((w, k) => { L.push('  - type: Filter', `    channels: [${k}]`, '    names:'); names[k].forEach(nm => L.push(`      - ${nm}`)); });
+    return L.join('\n') + '\n';
+  }
+
+  // ---------- Exportação ----------
+  const fmt = (v, d) => v.toFixed(d);
+  const apoType = { PK: 'PK', LS: 'LSC', HS: 'HSC' };
+  function exportAPO(filters, preamp) {
+    const lines = [`# AutoEQ Meter — Equalizer APO / Peace`, `Preamp: ${fmt(preamp, 1)} dB`];
+    filters.forEach((f, i) => lines.push(`Filter ${i + 1}: ${f.enabled === false ? 'OFF' : 'ON'} ${apoType[f.type]} Fc ${fmt(f.fc, 1)} Hz Gain ${fmt(f.gain, 1)} dB Q ${fmt(f.q, 2)}`));
+    return lines.join('\n') + '\n';
+  }
+  function exportText(filters, info) {
+    const L = ['AutoEQ Meter — parâmetros de equalização', info, '', 'Nº  Tipo  Freq (Hz)  Ganho (dB)    Q     BW (oct)'];
+    filters.forEach((f, i) => {
+      const bw = 2 / Math.LN2 * Math.asinh(1 / (2 * f.q));
+      L.push(`${String(i + 1).padStart(2)}  ${f.type.padEnd(4)} ${fmt(f.fc, 1).padStart(9)}  ${fmt(f.gain, 1).padStart(9)}  ${fmt(f.q, 2).padStart(6)}  ${fmt(bw, 3).padStart(8)}`);
+    });
+    return L.join('\n') + '\n';
+  }
+  function exportCamilla(filters) {
+    const t = { PK: 'Peaking', LS: 'Lowshelf', HS: 'Highshelf' };
+    const L = ['filters:'];
+    filters.forEach((f, i) => L.push(`  autoeq_${i + 1}:`, `    type: Biquad`, `    parameters:`, `      type: ${t[f.type]}`, `      freq: ${fmt(f.fc, 1)}`, `      gain: ${fmt(f.gain, 2)}`, `      q: ${fmt(f.q, 3)}`));
+    L.push('pipeline:', '  - type: Filter', '    channels: [0, 1]', '    names:'); filters.forEach((_, i) => L.push(`      - autoeq_${i + 1}`));
+    return L.join('\n') + '\n';
+  }
+  function exportBiquads(filters, fs) { // convenção miniDSP: a1/a2 com sinal invertido
+    const L = [`# coeficientes biquad @ ${fs} Hz (convenção miniDSP: a1, a2 negados)`];
+    filters.forEach((f, i) => { const c = biquad(f.type, f.fc, f.gain, f.q, fs);
+      L.push(`biquad${i + 1},`, `b0=${c.b0.toPrecision(16)},`, `b1=${c.b1.toPrecision(16)},`, `b2=${c.b2.toPrecision(16)},`, `a1=${(-c.a1).toPrecision(16)},`, `a2=${(-c.a2).toPrecision(16)}${i < filters.length - 1 ? ',' : ''}`); });
+    return L.join('\n') + '\n';
+  }
+  function exportResponse(db, grid = GRID) {
+    const L = ['* AutoEQ Meter — Freq(Hz) SPL(dB)'];
+    for (let i = 0; i < grid.length; i += 2) L.push(`${grid[i].toFixed(3)} ${db[i].toFixed(3)}`);
+    return L.join('\n') + '\n';
+  }
+
+  const api = { timeShift, compareFilterResponse, quantizePeq, fdwLength, arrivalIndex, onsetIndex, smoothCx, binsToGridCx, positionReport, fft, nextPow2, logGrid, GRID, PPO, logSweep, pinkNoise, deconvolve, windowIR, powerToGrid, irToResponse,
+    smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, biquad, filterDb, eqDb, autoEQ, maxQ,
+    exportAPO, exportText, exportCamilla, exportBiquads, exportResponse, fdwResponse, xoSections, sectionsCx, deembed, designCrossover, cxDb, exportXoverText, exportXoverCamilla, PA2, exportPA2Xover, exportPA2Room, analyzeSweep, assess, findNulls, findReflections, roomModes, median };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DSP = api;
+})(typeof window !== 'undefined' ? window : globalThis);
