@@ -41,6 +41,9 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
 
 ## Fluxo de uso
 1. **Placa de áudio e gerador**: configure a placa (veja abaixo) e clique em *Ativar áudio*. Ajuste o *Nível de saída* para o pico de entrada ficar entre -20 e -6 dBFS.
+   - **VU no topo da tela**: duas barrinhas de LED, **M** (microfone) e **R** (referência). Verde até −6 dBFS, amarelo acima disso e o último LED vermelho quando satura. O vermelho fica aceso até clicar em *Zerar picos* ou começar outra medição.
+   - **Clique no VU** para abrir o painel de níveis: valor em dBFS e um check de cada entrada (bom, baixo, alto, saturado, sem sinal). Ligue o ruído rosa e ajuste o ganho olhando o painel. No modo Sala, o botão *Checar níveis* também está ali. `Esc` ou ✕ fecha.
+   - Com referência **interna**, a barra R mostra o sinal digital do próprio app, que só aparece quando ele toca algo. Com **cabo (loopback)**, mostra o que chega na entrada de referência.
 2. **Medição**:
    - *Sweep* (aba **Sweep**, botão **▶ Medir (sweep)**): varredura logarítmica de 15 Hz a 22 kHz, com média de N repetições. Gera a resposta ao impulso, aplica a janela (125/500 ms) e calcula a resposta em frequência. É o método do REW.
    - *Ruído rosa (tempo real)*: escolha a aba **Ruído rosa** e use o botão **Ligar / Desligar ruído rosa**. Com ele ligado, o gráfico de cima mostra a resposta em tempo real (selo vermelho *TEMPO REAL*, com atraso e coerência média; a curva fica mais apagada onde a coerência é baixa) e o de baixo mostra coerência ou RTA, como no OSM. O botão *Capturar* salva a curva atual como medição.

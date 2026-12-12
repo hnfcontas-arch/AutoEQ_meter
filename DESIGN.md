@@ -150,7 +150,7 @@ Com `prefers-reduced-motion: reduce`, toda transição vale 0 ms.
 | **Tabela de limites** | — | `rows` | Substitui o parágrafo do processador (D4): 2 colunas (Limite · Valor), 6 linhas, e um link "Manual" no fim. Notas "ASSUMIDO" viram selo âmbar na linha |
 | **Aviso** | info · atenção · erro · ok | `title`, `body`, `action` | Ícone + título em negrito + texto. Ação opcional (ex.: "Repetir"). Mantém a borda lateral de 3 px atual |
 | **KPI** | normal · bom · ruim | `label`, `value`, `unit`, `delta` | Faixa no topo do rodapé: Desvio antes → depois, Headroom, Faixa, Índice de qualidade. O valor vem em `--font-kpi` e a seta de melhora em verde (D6) |
-| **Medidor de nível** | entrada · saída | `db`, `peak`, `clip` | Barra horizontal de 8 px com escala em dBFS: verde até −12, âmbar até −3, vermelho acima. O pico fica parado por 1,5 s |
+| **Medidor de nível (VU)** | mini (cabeçalho) · painel | microfone, referência | LEDs em dBFS: verde até −6, âmbar acima, e um LED vermelho de saturação que fica aceso até zerar (microfone > −1, loopback > −0,5, os mesmos limites de *Checar níveis*). O pico fica parado por 1,5 s. Estado em `data-on`, não em `class`, para não disparar `a11yPass` a cada quadro (v1.23) |
 | **Item de medição** | normal · ativo · marcado · oculto | `color`, `name`, `meta` | Linha de 32 px: amostra de cor, nome e metadado curto ("sweep · 48 kHz · 14:32"). Ações aparecem no hover e no foco |
 | **Gráfico** | magnitude · fase · impulso · RTA · coerência | `series`, `range` | Canvas com `role="img"` e `aria-label` gerado ("Magnitude, 20 Hz a 20 kHz, 3 curvas"). A legenda vira lista HTML real, fora do canvas |
 | **Notificação** | info · ok · erro | `text` | Canto inferior direito, 4 s, `role="status"` |

@@ -502,14 +502,16 @@
       const outMerger = ctx.createChannelMerger(ctx.destination.channelCount); outMerger.connect(ctx.destination);
       const proc = ctx.createScriptProcessor(4096, 2, 1), mute = ctx.createGain(); mute.gain.value = 0;
       merger.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      const tap = ctx.createAnalyser(); tap.fftSize = 4096; out.connect(tap); // só para o VU saber se o app está tocando algo
       const RING = 1 << 19;
-      const a = st.audio = { ctx, stream, out, outMerger, nOut: ctx.destination.channelCount, nIn: chCount, extRef: ref >= 0, proc, fs: ctx.sampleRate, mic: new Float32Array(RING), ref: new Float32Array(RING), w: 0, RING, rec: null, peak: -120, peakHold: -120 };
+      const a = st.audio = { ctx, stream, out, outMerger, nOut: ctx.destination.channelCount, nIn: chCount, extRef: ref >= 0, proc, fs: ctx.sampleRate, mic: new Float32Array(RING), ref: new Float32Array(RING), w: 0, RING, rec: null, peak: -120, peakHold: -120, tap, tapBuf: new Float32Array(4096), vu: vuNew() };
       proc.onaudioprocess = e => {
         const m = e.inputBuffer.getChannelData(0), r = e.inputBuffer.getChannelData(1);
-        let pk = 0;
-        for (let i = 0; i < m.length; i++) { a.mic[a.w] = m[i]; a.ref[a.w] = r[i]; a.w = (a.w + 1) & (RING - 1); const v = Math.abs(m[i]); if (v > pk) pk = v; }
+        let pk = 0, pr = 0;
+        for (let i = 0; i < m.length; i++) { a.mic[a.w] = m[i]; a.ref[a.w] = r[i]; a.w = (a.w + 1) & (RING - 1); const v = Math.abs(m[i]); if (v > pk) pk = v; const u = Math.abs(r[i]); if (u > pr) pr = u; }
         if (a.rec) { a.rec.mic.push(Float32Array.from(m)); a.rec.ref.push(Float32Array.from(r)); }
         a.peak = 20 * Math.log10(pk + 1e-9); a.peakHold = Math.max(a.peakHold - 0.5, a.peak);
+        vuFeed(a, pk, pr, m.length / a.fs);
       };
       track.onended = () => { if (st.audio === a) { stopAudio(); toast('A placa de entrada foi desconectada.'); } };
       await listDevices();
@@ -517,7 +519,7 @@
       fillChannels(chCount, a.nOut); routeOut(AP.outCh); saveAP();
       document.dispatchEvent(new Event('aeq-audio'));
       $('btnAudio').textContent = 'Desativar áudio'; $('btnAudio').className = 'full';
-      $('btnMeasure').disabled = false; $('btnPink').disabled = false; $('btnTest').disabled = false; $('btnFind').disabled = false; $('btnLevels').disabled = false;
+      $('btnMeasure').disabled = false; $('btnPink').disabled = false; $('btnTest').disabled = false; $('btnFind').disabled = false; $('btnLevels').disabled = false; $('btnVuCheck').disabled = false;
       // resumo e alertas da placa
       const warn = [], dIn = st.devs.find(d => d.kind === 'audioinput' && d.deviceId === ts.deviceId), dOut = st.devs.find(d => d.kind === 'audiooutput' && d.deviceId === AP.outDev);
       if (ts.sampleRate && ts.sampleRate !== ctx.sampleRate) warn.push(`a entrada está em ${ts.sampleRate} Hz e o app em ${ctx.sampleRate} Hz (há conversão). Iguale na Configuração de Áudio e MIDI do Mac.`);
@@ -541,14 +543,14 @@
   async function testOutput() {
     const a = st.audio; if (!a || a.rec || st.live) { toast('Pare a medição antes de testar a saída.'); return; }
     const o = a.ctx.createOscillator(), g = a.ctx.createGain(), t = a.ctx.currentTime + 0.05;
-    lockAudio(true);
+    lockAudio(true); a.vu.mute = true; // bipes são 20 dB mais baixos: não servem para julgar o nível
     try {
       o.frequency.value = 1000; g.gain.setValueAtTime(0, t);
       for (let k = 0; k < 3; k++) { const b = t + k * 0.4; g.gain.setValueAtTime(0, b); g.gain.linearRampToValueAtTime(0.1, b + 0.02); g.gain.setValueAtTime(0.1, b + 0.2); g.gain.linearRampToValueAtTime(0, b + 0.22); }
       o.connect(g); g.connect(a.out); o.start(t); o.stop(t + 1.2);
       setStatus(`Testando ${$('outCh').selectedOptions[0].textContent}: 3 bipes`); await sleep(1500);
       setStatus('Teste concluído. Se não ouviu, confira a placa, o canal e o volume.');
-    } finally { g.disconnect(); lockAudio(false); }
+    } finally { g.disconnect(); a.vu.mute = false; lockAudio(false); }
   }
   // ---------------- Checar níveis (como o "Check levels" do REW) ----------------
   // 1 s de silêncio (ruído de fundo) + sweep curto com o mesmo nível e faixa da medição; o pico do sweep é o pico que a medição terá
@@ -557,7 +559,7 @@
   async function checkLevels({ f1 = 15, f2 = 22000, out = AP.outCh, label = '' } = {}) {
     const a = st.audio; if (!a) throw new Error('ative o áudio primeiro.');
     if (a.rec) throw new Error('aguarde a medição terminar.');
-    stopLive(); lockAudio(true); const prev = a.route; routeOut(out);
+    stopLive(); vuReset(a); lockAudio(true); const prev = a.route; routeOut(out);
     try {
       setStatus(`Checando níveis${label ? ' — ' + label : ''}: ouvindo o ruído de fundo (silêncio, por favor)…`);
       a.rec = { mic: [], ref: [] }; await sleep(1000); const quiet = a.rec; a.rec = null;
@@ -606,7 +608,7 @@
   }
   function setOutLevel(db) { $('outLvl').value = Math.max(-40, Math.min(0, Math.round(db))); $('outLvl').dispatchEvent(new Event('input')); }
 
-  function lockAudio(on) { for (const id of [...AUDIO_IDS, 'btnAudio', 'btnDetect', 'btnTest', 'btnFind', 'btnLevels', 'btnPink']) $(id).disabled = on || (id === 'outDev' && !canSink) || (['btnTest', 'btnFind', 'btnLevels', 'btnPink'].includes(id) && !st.audio); }
+  function lockAudio(on) { for (const id of [...AUDIO_IDS, 'btnAudio', 'btnDetect', 'btnTest', 'btnFind', 'btnLevels', 'btnVuCheck', 'btnPink']) $(id).disabled = on || (id === 'outDev' && !canSink) || (['btnTest', 'btnFind', 'btnLevels', 'btnVuCheck', 'btnPink'].includes(id) && !st.audio); }
   // spec: 'lr' (canais 1+2) ou índice do canal físico de saída
   function routeOut(spec) {
     const a = st.audio; if (!a) return;
@@ -619,13 +621,83 @@
     stopLive();
     const a = st.audio; if (!a) return;
     a.stream.getTracks().forEach(t => t.stop()); a.ctx.close(); st.audio = null;
-    $('btnAudio').textContent = 'Ativar áudio'; $('btnAudio').className = 'pri full'; $('btnMeasure').disabled = true; $('btnPink').disabled = true; $('btnTest').disabled = true; $('btnFind').disabled = true; $('btnLevels').disabled = true; $('audioInfo').textContent = ''; setStatus('Parado');
+    $('btnAudio').textContent = 'Ativar áudio'; $('btnAudio').className = 'pri full'; $('btnMeasure').disabled = true; $('btnPink').disabled = true; $('btnTest').disabled = true; $('btnFind').disabled = true; $('btnLevels').disabled = true; $('btnVuCheck').disabled = true; $('audioInfo').textContent = ''; setStatus('Parado');
   }
+  // ---------------- VU de microfone e referência ----------------
+  // Limites iguais aos de checkLevels: microfone ideal entre -20 e -6 dBFS e saturado acima de -1; loopback sem sinal abaixo de -50 e saturado acima de -0,5.
+  // A referência interna é o próprio sinal digital: pode chegar a 0 dBFS sem saturar.
+  const VU_STEPS = [-60, -50, -40, -35, -30, -25, -20, -16, -12, -9, -6, -3]; // o último LED (vermelho) é o de saturação e fica aceso até zerar
+  function vuNew() { const c = () => ({ lvl: -120, hold: -120, holdT: 0, run: -Infinity, clip: false }); return { mic: c(), ref: c(), t: 0, playT: 0, lastPlay: -9, mute: false }; }
+  function vuReset(a) { const mute = a.vu.mute; a.vu = vuNew(); a.vu.mute = mute; }
+  function vuFeed(a, pkMic, pkRef, dt) { // um bloco de áudio
+    const V = a.vu; V.t += dt;
+    a.tap.getFloatTimeDomainData(a.tapBuf);
+    let on = false; for (const v of a.tapBuf) if (Math.abs(v) > 1e-4) { on = true; break; }
+    if (on && !V.mute) { V.playT += dt; V.lastPlay = V.t; }
+    const tocando = V.t - V.lastPlay < 0.5; // folga para a latência da placa e a chegada do som
+    for (const [k, pk] of [['mic', pkMic], ['ref', pkRef]]) {
+      const c = V[k], db = 20 * Math.log10(pk + 1e-9);
+      c.lvl = Math.max(c.lvl - 20 * dt, db); // queda de 20 dB/s
+      if (db >= c.hold || V.t - c.holdT > 1.5) { c.hold = db; c.holdT = V.t; }
+      if (db > (k === 'mic' ? -1 : a.extRef ? -0.5 : 0.01)) c.clip = true;
+      // nível usado no check: no ruído rosa, o pico recente (acompanha o ajuste do ganho); no sweep, o maior pico desde o início
+      if (tocando && !V.mute) c.run = st.live ? c.hold : Math.max(c.run, db);
+    }
+  }
+  function vuVerdict(a, k) { // [ícone, texto]
+    const V = a.vu, c = V[k], n = db1(c.run), tocando = V.t - V.lastPlay < 0.5;
+    const cedo = c.run === -Infinity || V.playT < 1 || (tocando && !st.live) || a.rec; // sweep começa nos graves: só julga "baixo" no fim
+    if (k === 'mic') {
+      if (c.clip) return ['err', 'Saturou. Baixe o ganho do microfone ou o nível de saída e zere os picos.'];
+      if (V.t > 1 && c.hold < -110) return ['err', 'Sem sinal. Confira o cabo, o canal e o +48 V.'];
+      if (c.run > -6) return ['warn', `Alto: ${n} dBFS, pouca folga. Ideal entre −20 e −6.`];
+      if (c.run >= -20) return ['ok', `Bom: ${n} dBFS (ideal entre −20 e −6).`];
+      if (cedo) return ['info', tocando ? 'Ouvindo o sinal…' : 'Toque o ruído rosa ou um sweep para conferir.'];
+      return c.run < -40 ? ['err', `Muito baixo: ${n} dBFS. Suba o ganho do microfone ou o volume.`] : ['warn', `Baixo: ${n} dBFS. Ideal entre −20 e −6.`];
+    }
+    if (c.clip) return ['err', a.extRef ? 'Saturou. Reduza o ganho da entrada de referência e zere os picos.' : 'Sinal digital acima de 0 dBFS. Baixe o nível de saída.'];
+    if (!a.extRef) return c.run > -80 ? ['ok', `Boa: ${n} dBFS, sinal digital do app.`] : ['info', 'Referência interna: aparece quando o app toca um sinal.'];
+    if (c.run >= -40) return ['ok', `Boa: ${n} dBFS, sinal chegando pelo cabo.`];
+    if (c.run === -Infinity || V.playT < 1 || a.rec) return ['info', tocando ? 'Ouvindo o sinal…' : 'Toque o ruído rosa ou um sweep para conferir.'];
+    return c.run < -50 ? ['err', 'Sem sinal no loopback. Confira o cabo e o canal.'] : ['warn', `Baixa: ${n} dBFS. Suba o ganho da entrada de referência.`];
+  }
+  const VU_ICO = { ok: ['check', 'ok'], warn: ['alert', 'warn'], err: ['error', 'err'], info: ['info', 'info'] };
+  const db1 = v => v.toFixed(1).replace('-', '−');
+  // escreve só quando muda e sem trocar nós: o MutationObserver da acessibilidade não precisa rodar a cada quadro
+  const putText = (el, t) => { if (!el.firstChild) el.append(t); else if (el.firstChild.nodeValue !== t) el.firstChild.nodeValue = t; };
+  const putAttr = (el, n, v) => { if (el.getAttribute(n) !== v) el.setAttribute(n, v); };
+  document.querySelectorAll('.leds').forEach(e => { e.innerHTML = VU_STEPS.map(d => `<i data-z="${d >= -6 ? 'w' : 'g'}"></i>`).join('') + '<i data-z="c"></i>'; });
+  document.querySelectorAll('.vuscale').forEach(e => { e.innerHTML = VU_STEPS.map(d => `<span>${[-60, -40, -20, -12, -6].includes(d) ? menos(d) : ''}</span>`).join('') + '<span>clip</span>'; });
+  const vuAlvos = { mic: [...document.querySelectorAll('.leds[data-vu="mic"]')], ref: [...document.querySelectorAll('.leds[data-vu="ref"]')] };
+  function drawVu() {
+    const a = st.audio, ruins = [];
+    for (const k of ['mic', 'ref']) {
+      const c = a ? a.vu[k] : null;
+      for (const e of vuAlvos[k]) [...e.children].forEach((led, i) => {
+        const ult = i === VU_STEPS.length, prox = i + 1 < VU_STEPS.length ? VU_STEPS[i + 1] : Infinity;
+        led.toggleAttribute('data-on', !!c && (ult ? c.clip : c.lvl >= VU_STEPS[i] || (c.hold >= VU_STEPS[i] && c.hold < prox)));
+      });
+      const [sev, t] = a ? vuVerdict(a, k) : ['info', 'Áudio desligado. Ative no passo 1 (Equipamento).'], [ico, cls] = VU_ICO[sev];
+      if (sev === 'err') ruins.push((k === 'mic' ? 'microfone: ' : 'referência: ') + t);
+      if ($('vuPop').hidden) continue;
+      putText($('vuName-' + k), k === 'mic' ? 'Microfone' : !a ? 'Referência' : a.extRef ? `Referência (cabo na entrada ${+AP.refCh + 1})` : 'Referência (interna)');
+      putText($('vuVal-' + k), c && c.hold > -110 ? `${db1(c.hold)} dBFS` : '—');
+      putText($('vuTxt-' + k), t);
+      const g = $('vuIco-' + k); putAttr(g, 'class', 'gl gl-' + cls); putAttr(g.firstElementChild, 'href', '#i-' + ico);
+    }
+    putAttr($('btnVu'), 'aria-label', 'Níveis do microfone e da referência' + (ruins.length ? '. Problema: ' + ruins.join(' ') : ''));
+  }
+  function showVu(on) { $('vuPop').hidden = !on; $('btnVu').setAttribute('aria-expanded', on); drawVu(); }
+  $('btnVu').onclick = () => showVu($('vuPop').hidden);
+  $('vuClose').onclick = () => { showVu(false); $('btnVu').focus(); };
+  $('btnVuZero').onclick = () => { if (st.audio) vuReset(st.audio); drawVu(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('vuPop').hidden) { const dentro = $('vuPop').contains(document.activeElement); showVu(false); if (dentro) $('btnVu').focus(); } });
   function meterLoop() {
+    drawVu();
     const a = st.audio; if (!a) { $('inMeter').style.width = '0'; return; }
     const p = Math.max(0, Math.min(1, (a.peakHold + 60) / 60));
-    const b = $('inMeter'); b.style.width = (p * 100) + '%'; b.style.background = a.peakHold > -3 ? 'var(--bad)' : a.peakHold > -12 ? 'var(--warn)' : 'var(--ok)';
-    $('inPeak').textContent = `Pico de entrada: ${a.peakHold.toFixed(1)} dBFS` + (a.peakHold > -1 ? ' — CLIPANDO, reduza o nível' : '');
+    const b = $('inMeter'); b.style.width = (p * 100) + '%'; b.style.background = a.peakHold > -1 ? 'var(--bad)' : a.peakHold > -6 ? 'var(--warn)' : 'var(--ok)';
+    putText($('inPeak'), `Pico de entrada: ${a.peakHold.toFixed(1)} dBFS` + (a.peakHold > -1 ? ' — CLIPANDO, reduza o nível' : ''));
     requestAnimationFrame(meterLoop);
   }
   const concat = arr => { const n = arr.reduce((s, x) => s + x.length, 0), o = new Float64Array(n); let k = 0; for (const x of arr) { o.set(x, k); k += x.length; } return o; };
@@ -650,7 +722,7 @@
     const sw = D.logSweep(fs, T, f1, f2);
     const buf = a.ctx.createBuffer(1, sw.length, fs); buf.copyToChannel(sw, 0);
     const prevRoute = a.route; routeOut(out); lockAudio(true);
-    const recs = []; let clip = -120;
+    const recs = []; let clip = -120; vuReset(a);
     try {
     for (let r = 0; r < reps; r++) {
       setStatus(`Medindo ${label}… sweep ${r + 1}/${reps} — silêncio, por favor`);
@@ -684,7 +756,7 @@
 
   // --- Tempo real (ruído rosa, função de transferência dual-canal) ---
   function startLive() {
-    const a = st.audio, fs = a.fs;
+    const a = st.audio, fs = a.fs; vuReset(a);
     const noise = D.pinkNoise(fs);
     const buf = a.ctx.createBuffer(1, noise.length, fs); buf.copyToChannel(noise, 0);
     const src = a.ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(a.out); src.start();
@@ -976,6 +1048,7 @@
   $('bottom').addEventListener('click', () => { if (st.lower === 'ir' && st.mode !== 'xover') { st.irZoom = st.irZoom === false; drawBottom(); } });
   $('btnFind').onclick = delayFinder;
   $('btnLevels').onclick = async () => { try { renderLevels($('lvlBox'), await checkLevels()); } catch (e) { toast('Checar níveis: ' + e.message); } };
+  $('btnVuCheck').onclick = async () => { $('vuLvlBox').innerHTML = ''; try { renderLevels($('vuLvlBox'), await checkLevels()); } catch (e) { toast('Checar níveis: ' + e.message); } };
   $('dlyMs').addEventListener('change', () => { const L = st.live; if (!L) return; const g = manualLag(); if (g === null) { L.lag = null; L.t0 = performance.now(); } else { L.lag = g; $('dlyInfo').textContent = `Atraso fixado à mão: ${(+$('dlyMs').value).toFixed(2)} ms`; } resetLive(); });
   $('btnTest').onclick = () => testOutput().catch(e => toast(e.message));
   AUDIO_IDS.forEach(id => $(id).onchange = () => {
@@ -1268,7 +1341,7 @@
   const GLIFOS = { '✓': ['check', 'ok', 'OK'], '✔': ['check', 'ok', 'OK'], '⚠': ['alert', 'warn', 'Atenção'], '✖': ['error', 'err', 'Erro'], '⏱': ['clock', 'warn', 'Tempo'], 'ℹ': ['info', 'info', 'Informação'] };
   const GLIFO_RE = /[✓✔⚠✖⏱ℹ]️?/;
   function glyphPass() {
-    for (const root of [$('passos'), document.querySelector('footer'), $('toast')]) {
+    for (const root of [$('passos'), document.querySelector('footer'), $('toast'), $('vuLvlBox')]) {
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => GLIFO_RE.test(n.nodeValue) && !n.parentElement.closest('option, select, textarea, button, script, style') ? 1 : 2 });
       const nodes = []; while (w.nextNode()) nodes.push(w.currentNode);
       for (const n of nodes) {
