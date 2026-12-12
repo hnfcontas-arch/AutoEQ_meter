@@ -2,8 +2,45 @@
 (() => {
   'use strict';
   const D = window.DSP, G = D.GRID, $ = id => document.getElementById(id);
-  const COLORS = ['#3da9fc', '#f25f8b', '#a78bfa', '#facc15', '#2dd4bf', '#fb923c', '#93c5fd', '#f472b6'];
-  const C = { target: '#e6e9ef', eq: '#f5a524', pred: '#4cc38a', grid: '#2b313c', axis: '#8d96a7' };
+  // Cores dos gráficos (DESIGN.md): reservadas para dados. Não usam o azul de ação, o verde de "previsto" nem o âmbar do EQ.
+  const COLORS = ['#ff6b8b', '#7aa7ff', '#c792ea', '#5fd3c6', '#f0a6ca', '#b8c4ff', '#e8a87c', '#9ad1ff'];
+  const C = { target: '#e6e9ef', eq: '#f5c451', pred: '#4cc38a', grid: '#262b35', gridMajor: '#343b48', gridMinor: '#1f242c', axis: '#9aa3b2', bg: '#16181d' };
+  const FONT = '"Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+  // Tema claro/escuro. Os gráficos são desenhados com as cores do tema escuro; no claro, ink() traduz cada cor:
+  // cinzas têm a luminosidade invertida (fundo escuro → branco, texto claro → escuro) e cores de dados escurecem até L 42%,
+  // para manter contraste sobre o branco. Assim nenhuma cor fixa no código de desenho precisa mudar.
+  const isLight = () => document.documentElement.dataset.theme === 'light';
+  const inkCache = new Map();
+  function ink(c) {
+    if (!isLight() || typeof c !== 'string' || c[0] !== '#') return c;
+    let r = inkCache.get(c); if (r) return r;
+    let h = c.slice(1); if (h.length <= 4) h = [...h].map(x => x + x).join('');
+    const rgb = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255), a = h.length === 8 ? h.slice(6) : '';
+    const mx = Math.max(...rgb), mn = Math.min(...rgb), L = (mx + mn) / 2, d = mx - mn, S = d ? d / (1 - Math.abs(2 * L - 1)) : 0;
+    let H = 0; if (d) { const [R, G2, B] = rgb; H = mx === R ? ((G2 - B) / d) % 6 : mx === G2 ? (B - R) / d + 2 : (R - G2) / d + 4; H *= 60; if (H < 0) H += 360; }
+    const cinza = d < 0.12; // pouca cor (fundo, grade, texto): inverte a luz; senão é cor de dado: escurece
+    let L2 = cinza ? Math.min(0.97, Math.max(0.1, 1.04 - L)) : Math.min(L, 0.42), S2 = cinza ? S : Math.max(S, 0.6);
+    const k = n => (n + H / 30) % 12, rgbDe = l => { const A2 = S2 * Math.min(l, 1 - l); return [0, 8, 4].map(n => l - A2 * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))); };
+    const lum = v => v.map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+    let out = rgbDe(L2);
+    if (!cinza) while (lum(out) > 0.22 && L2 > 0.15) out = rgbDe(L2 -= 0.01); // contraste ≥ 3,3:1 sobre o fundo claro (WCAG 1.4.11)
+    r = '#' + out.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('') + a;
+    inkCache.set(c, r); return r;
+  }
+  function themeCanvas(ctx) { // passa toda cor do contexto 2D por ink()
+    if (ctx.__ink) return; ctx.__ink = true;
+    const proto = CanvasRenderingContext2D.prototype;
+    for (const p of ['fillStyle', 'strokeStyle']) {
+      const d = Object.getOwnPropertyDescriptor(proto, p);
+      Object.defineProperty(ctx, p, { configurable: true, get() { return d.get.call(this); }, set(v) { d.set.call(this, ink(v)); } });
+    }
+  }
+  const menos = v => (v < 0 ? '−' : '') + Math.abs(v); // sinal de menos tipográfico
+  // título dentro do gráfico com fundo, para não se misturar às curvas
+  function chartTitle(ctx, text, x, y) {
+    const tw = ctx.measureText(text).width, col = ctx.fillStyle, al = ctx.textAlign;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#16181dd9'; ctx.fillRect(x - 4, y - 12, tw + 8, 16); ctx.fillStyle = col; ctx.fillText(text, x, y); ctx.textAlign = al;
+  }
 
   // ---------------- Estado ----------------
   const st = {
@@ -15,20 +52,21 @@
   let nextColor = 0;
 
   // ---------------- Persistência ----------------
-  const SETTINGS = ['procSel', 'dspState', 'outLvl', 'sig', 'sweepLen', 'reps', 'fftPow', 'avgT', 'winL', 'winR', 'smView', 'tType', 'tLevel', 'tAuto',
+  const SETTINGS = ['procSel', 'micSel', 'dspState', 'outLvl', 'sig', 'sweepLen', 'reps', 'fftPow', 'avgT', 'winL', 'winR', 'smView', 'tType', 'tLevel', 'tAuto',
     'lfCut', 'lfSlope', 'hfCut', 'hfSlope', 'roomCurve', 'lfRise', 'lfRiseS', 'lfRiseE', 'hfFall', 'hfFallS', 'fLo', 'fHi', 'maxF', 'maxBoost',
     'overallBoost', 'maxCut', 'flat', 'smEq', 'eqFs', 'narrow', 'varyQ', 'allowLS', 'allowHS', 'cross',
     'cSnr', 'cThd', 'cRep', 'cCoh', 'cPos', 'cRefl', 'cRt', 'rL', 'rW', 'rH', 'useW', 'noNull'];
   const val = id => { const e = $(id); return e.type === 'checkbox' ? e.checked : e.value; };
   const num = id => parseFloat($(id).value) || 0;
   function save() {
+    stepsKick();
     try {
       const s = {}; SETTINGS.forEach(id => s[id] = val(id));
       localStorage.setItem('aeqm.settings', JSON.stringify(s));
       const typed = (k, v) => (v instanceof Float64Array || v instanceof Uint8Array) ? Array.from(v, x => Number.isFinite(x) ? +x.toPrecision(5) : 0) : v;
       localStorage.setItem('aeqm.data', JSON.stringify({
         meas: st.meas.map(m => ({ ...m, db: Array.from(m.db, v => +v.toFixed(3)), ir: undefined })),
-        active: st.active, cal: st.cal, house: st.house, filters: st.filters, eqBasis: st.eqBasis, eqFor: st.eqFor, projectName: st.projectName, nextColor }, typed));
+        active: st.active, cal: st.cal, house: st.house, filters: st.filters, range: st.range, eqBasis: st.eqBasis, eqFor: st.eqFor, projectName: st.projectName, nextColor }, typed));
     } catch (e) { /* cota cheia: ignora */ }
   }
   function load() {
@@ -36,13 +74,14 @@
       const s = JSON.parse(localStorage.getItem('aeqm.settings') || '{}');
       for (const [k, v] of Object.entries(s)) { const e = $(k); if (!e) continue; if (e.type === 'checkbox') e.checked = v; else e.value = v; }
       const d = JSON.parse(localStorage.getItem('aeqm.data') || 'null');
-      if (d) { st.meas = d.meas.map(m => ({ ...m, db: Float64Array.from(m.db) })); st.active = d.active; st.cal = d.cal; st.house = d.house; st.filters = d.filters || []; st.eqBasis = d.eqBasis; st.eqFor = d.eqFor; st.projectName = d.projectName || ''; nextColor = d.nextColor || 0; }
+      if (d) { st.meas = d.meas.map(m => ({ ...m, db: Float64Array.from(m.db) })); st.active = d.active; st.cal = d.cal; st.house = d.house; st.range = d.range || null; st.filters = d.filters || []; st.eqBasis = d.eqBasis; st.eqFor = d.eqFor; st.projectName = d.projectName || ''; nextColor = d.nextColor || 0; }
     } catch (e) { /* ignora */ }
   }
 
   // ---------------- Utilidades ----------------
   const toast = msg => { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2600); };
   const setStatus = s => $('status').textContent = s;
+  const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`; // ícones do sprite em index.html
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const download = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
   const fmtHz = f => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2).replace(/\.?0+$/, '') + 'k' : f.toFixed(f < 100 ? 1 : 0);
@@ -129,24 +168,26 @@
   function setupCanvas(cv) {
     const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
-    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); themeCanvas(ctx);
     return { ctx, w: r.width, h: r.height };
   }
   const PAD = { l: 50, r: 14, t: 10, b: 22 };
-  function freqAxes(ctx, w, h, y0, y1, yStep, yLabel = v => v.toFixed(0)) {
+  function freqAxes(ctx, w, h, y0, y1, yStep, yLabel = v => menos(+v.toFixed(0)), unit = 'dB') {
     const X = f => PAD.l + Math.log(f / 20) / Math.log(1000) * (w - PAD.l - PAD.r);
     const Y = v => PAD.t + (y1 - v) / (y1 - y0) * (h - PAD.t - PAD.b);
-    ctx.fillStyle = '#16181d'; ctx.fillRect(0, 0, w, h);
-    ctx.font = '11px -apple-system, sans-serif'; ctx.lineWidth = 1;
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, w, h);
+    ctx.font = '11px ' + FONT; ctx.lineWidth = 1;
     for (const f of [20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000]) {
       const major = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].includes(f);
-      ctx.strokeStyle = major ? '#323946' : '#232831'; ctx.beginPath(); ctx.moveTo(X(f), PAD.t); ctx.lineTo(X(f), h - PAD.b); ctx.stroke();
-      if (major) { ctx.fillStyle = C.axis; ctx.textAlign = 'center'; ctx.fillText(fmtHz(f), X(f), h - 6); }
+      ctx.strokeStyle = major ? C.gridMajor : C.gridMinor; ctx.beginPath(); ctx.moveTo(X(f), PAD.t); ctx.lineTo(X(f), h - PAD.b); ctx.stroke();
+      if (major) { ctx.fillStyle = C.axis; ctx.textAlign = 'center'; ctx.fillText(f < 1000 ? String(f) : f / 1000 + 'k', X(f), h - 6); }
     }
+    const vTop = Math.floor(y1 / yStep) * yStep;
     for (let v = Math.ceil(y0 / yStep) * yStep; v <= y1; v += yStep) {
-      ctx.strokeStyle = C.grid; ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(w - PAD.r, Y(v)); ctx.stroke();
-      ctx.fillStyle = C.axis; ctx.textAlign = 'right'; ctx.fillText(yLabel(v), PAD.l - 6, Y(v) + 4);
+      ctx.strokeStyle = v === 0 && unit === 'dB' ? C.gridMajor : C.grid; ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(w - PAD.r, Y(v)); ctx.stroke();
+      ctx.fillStyle = C.axis; ctx.textAlign = 'right'; ctx.fillText(yLabel(v) + (v === vTop && unit ? ' ' + unit : ''), PAD.l - 6, Y(v) + 4);
     }
+    ctx.textAlign = 'right'; ctx.fillStyle = C.axis; ctx.fillText('Hz', PAD.l - 18, h - 6);
     return { X, Y };
   }
   function curve(ctx, X, Y, data, color, width = 1.5, dash = null, fLo = 20, fHi = 20000) {
@@ -195,17 +236,19 @@
       }
       let cm = 0, n = 0; if (L.coh) G.forEach((f, i) => { if (f > 100 && f < 10000) { cm += L.coh[i]; n++; } });
       const blink = Math.floor(performance.now() / 600) % 2, txt = `● TEMPO REAL · ruído rosa${L.lag !== null && st.audio ? ` · atraso ${(L.lag / st.audio.fs * 1000).toFixed(2)} ms` : ' · procurando atraso…'}${n ? ` · coerência média ${(cm / n).toFixed(2)}` : ''}`;
-      ctx.font = 'bold 12px -apple-system, sans-serif'; const tw = ctx.measureText(txt).width + 14;
+      ctx.font = 'bold 12px ' + FONT; const tw = ctx.measureText(txt).width + 14;
       ctx.fillStyle = '#16181de6'; ctx.fillRect(PAD.l + 6, PAD.t + 4, tw, 20); ctx.fillStyle = blink ? '#f25f5c' : '#ff8a87'; ctx.textAlign = 'left'; ctx.fillText(txt, PAD.l + 13, PAD.t + 18);
     }
+    $('emptyTop').hidden = !!(st.meas.length || st.live);
+    const sw = $('legend').querySelector('[data-k="meas"] + i'); if (sw) sw.style.setProperty('--c', ink(m ? m.color : COLORS[0]));
     lastTop = { X, Y, series, w, h };
   }
 
   // fase complexa disponível para a medição (sweep do app ou arquivo com fase: m.cx; captura do tempo real: m.phase)
   const phaseOf = m => m && (m.cx || m.phase) ? (m.cx || m.phase) : null;
   function drawPhase(ctx, w, h, m) {
-    const { X, Y } = freqAxes(ctx, w, h, -180, 180, 45, v => v + '°');
-    ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = C.axis;
+    const { X, Y } = freqAxes(ctx, w, h, -180, 180, 45, v => menos(v) + '°', '');
+    ctx.font = '11px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = C.axis;
     const sv = smoothArg(val('smView')), eqOn = st.filters.some(f => f.enabled !== false);
     const plot = (cx, mag, color, width, dash, alphaOf) => { // fase embrulhada; some onde a magnitude está 40 dB abaixo do máximo (sem sinal útil)
       let mx = -1e9; for (let i = 0; i < G.length; i++) if (G[i] >= 20 && G[i] <= 20000) mx = Math.max(mx, mag[i]);
@@ -233,7 +276,7 @@
     if (st.live && st.live.ph) { const L = st.live; plot(L.ph, L.tf, 'rgba(255,255,255,A)', 1.8, null, i => L.coh ? Math.max(0.12, Math.min(1, L.coh[i])) : 1); drawn++; }
     const title = st.live ? 'Fase em tempo real (referência: atraso do Delay finder) — mais apagada onde a coerência é baixa'
       : `Fase${m ? ' — ' + m.name : ''} · referência de tempo: chegada do impulso${eqOn && p && st.show.pred ? ' · tracejada: prevista com o EQ (a fase dos filtros)' : ''}`;
-    ctx.fillText(title, PAD.l + 4, 16);
+    chartTitle(ctx, title, PAD.l + 4, 16);
     if (!drawn) { ctx.textAlign = 'center'; ctx.fillStyle = C.axis;
       ctx.fillText(m && !p ? `"${m.name}" não tem fase: só medições por sweep, capturas do ruído rosa ou arquivos com coluna de fase têm.` : 'A fase aparece aqui após medir com sweep ou ligar o ruído rosa.', w / 2, h / 2); }
   }
@@ -245,7 +288,7 @@
     if (st.lower === 'ph') return drawPhase(ctx, w, h, m);
     if (st.lower === 'ir') {
       ctx.fillStyle = '#16181d'; ctx.fillRect(0, 0, w, h);
-      ctx.font = '11px -apple-system, sans-serif'; ctx.fillStyle = C.axis;
+      ctx.font = '11px ' + FONT; ctx.fillStyle = C.axis;
       // todas as medições visíveis com impulso, no mesmo eixo de tempo absoluto (0 = início da gravação)
       const list = st.meas.filter(x => x.ir && (x.visible || x === m));
       if (!list.length) { ctx.textAlign = 'center'; ctx.fillText('Resposta ao impulso aparece aqui após medir com sweep (fica só na sessão atual).', w / 2, h / 2); return; }
@@ -284,17 +327,17 @@
         ctx.strokeStyle = x.color; ctx.lineWidth = x === ref ? 2 : 1.2; ctx.setLineDash(x === ref ? [] : [5, 3]);
         ctx.beginPath(); ctx.moveTo(px, 34 + row * 14); ctx.lineTo(px, h - 20); ctx.stroke(); ctx.setLineDash([]);
         const d = x.delayMs - ref.delayMs, lab = x === ref ? `${x.delayMs.toFixed(2)} ms (ativa)` : `${x.delayMs.toFixed(2)} ms · ${d >= 0 ? '+' : ''}${d.toFixed(2)} ms (${(d * 34.3).toFixed(1)} cm)`;
-        ctx.font = (x === ref ? 'bold ' : '') + '11px -apple-system, sans-serif'; const tw = ctx.measureText(lab).width + 8;
+        ctx.font = (x === ref ? 'bold ' : '') + '11px ' + FONT; const tw = ctx.measureText(lab).width + 8;
         const lx = Math.min(w - PAD.r - tw, px + 3); ctx.fillStyle = '#16181de6'; ctx.fillRect(lx, 34 + row * 14 - 10, tw, 13);
         ctx.fillStyle = x.color; ctx.textAlign = 'left'; ctx.fillText(lab, lx + 4, 34 + row * 14);
       }
       ctx.restore();
-      ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = C.axis;
-      ctx.fillText(`Impulso — ${list.length} medição(ões) · delay = pico do impulso · ${zoom ? 'zoom no pico' : 'janela inteira'} (clique no gráfico para alternar)`, PAD.l + 4, 16);
+      ctx.font = '11px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = C.axis;
+      chartTitle(ctx, `Impulso — ${list.length} medição(ões) · delay = pico do impulso · ${zoom ? 'zoom no pico' : 'janela inteira'} (clique no gráfico para alternar)`, PAD.l + 4, 16);
       return;
     }
     if (st.lower === 'q') {
-      const { X, Y } = freqAxes(ctx, w, h, 0, 100, 20);
+      const { X, Y } = freqAxes(ctx, w, h, 0, 100, 20, undefined, '');
       if (!m) return;
       const q = m.q || {}, c = criteria(m), a = quality(m), cl = v => Math.min(99, Math.max(0, v));
       const items = [];
@@ -307,7 +350,7 @@
       for (let i = 0; i < G.length - 1; i++) { if (G[i] < 20 || G[i] > 20000) continue; const v = a.weight[i];
         ctx.fillStyle = `hsl(${Math.round(120 * v)},70%,45%)`; ctx.fillRect(X(G[i]), h - PAD.b - 7, X(G[i + 1]) - X(G[i]) + 0.5, 7); }
       items.push(['Faixa inferior: confiança usada no EQ (vermelho → verde)', '#8d96a7']);
-      ctx.textAlign = 'left'; ctx.font = '11px -apple-system, sans-serif';
+      ctx.textAlign = 'left'; ctx.font = '11px ' + FONT;
       const lw = Math.max(...items.map(([t]) => ctx.measureText('■ ' + t).width)) + 12;
       ctx.fillStyle = '#16181de6'; ctx.fillRect(PAD.l + 2, PAD.t + 2, lw, items.length * 14 + 6);
       items.forEach(([t, col], k) => { ctx.fillStyle = col; ctx.fillText('■ ' + t, PAD.l + 6, PAD.t + 14 + k * 14); });
@@ -315,13 +358,13 @@
       return;
     }
     if (st.lower === 'rta') {
-      const { X, Y } = freqAxes(ctx, w, h, -120, 0, 20);
-      if (st.live && st.live.rta) curve(ctx, X, Y, st.live.rta, '#3da9fc', 1.3);
+      const { X, Y } = freqAxes(ctx, w, h, -120, 0, 20, undefined, 'dBFS');
+      if (st.live && st.live.rta) curve(ctx, X, Y, st.live.rta, COLORS[1], 1.3);
       else { ctx.fillStyle = C.axis; ctx.textAlign = 'center'; ctx.fillText('RTA do microfone (dBFS) — inicie o modo ruído rosa em tempo real.', w / 2, h / 2); }
       return;
     }
     if (st.lower === 'coh') {
-      const { X, Y } = freqAxes(ctx, w, h, 0, 1, 0.25, v => v.toFixed(2));
+      const { X, Y } = freqAxes(ctx, w, h, 0, 1, 0.25, v => v.toFixed(2).replace('.', ','), '');
       if (st.live && st.live.coh) curve(ctx, X, Y, st.live.coh, '#2dd4bf', 1.3);
       else { ctx.fillStyle = C.axis; ctx.textAlign = 'center'; ctx.fillText('Coerência (0–1) — disponível no modo ruído rosa em tempo real.', w / 2, h / 2); }
       return;
@@ -338,8 +381,8 @@
 
   // ---------------- Legenda, leitura do cursor, zoom ----------------
   function buildLegend() {
-    const items = [['meas', 'Medição', COLORS[0]], ['target', 'Alvo', C.target], ['eq', 'EQ', C.eq], ['pred', 'Prevista', C.pred]];
-    $('legend').innerHTML = items.map(([k, n, c]) => `<label><input type="checkbox" data-k="${k}" ${st.show[k] ? 'checked' : ''}><i style="background:${c}"></i>${n}</label>`).join('');
+    const m = activeMeas(), items = [['meas', 'Medição', m ? m.color : COLORS[0]], ['target', 'Alvo', C.target, 'dash'], ['eq', 'EQ', C.eq], ['pred', 'Prevista', C.pred]];
+    $('legend').innerHTML = items.map(([k, n, c, dash]) => `<label><input type="checkbox" data-k="${k}" ${st.show[k] ? 'checked' : ''}><i class="${dash || ''}" style="--c:${ink(c)}"></i>${n}</label>`).join('');
     $('legend').querySelectorAll('input').forEach(i => i.onchange = () => { st.show[i.dataset.k] = i.checked; drawTop(); });
   }
   $('top').addEventListener('mousemove', e => {
@@ -385,7 +428,7 @@
     L.innerHTML = '';
     for (const m of st.meas) {
       const d = document.createElement('div'); d.className = 'item' + (m.id === st.active ? ' active' : '');
-      d.innerHTML = `<input type="checkbox" ${m.visible ? 'checked' : ''} title="mostrar / incluir na média"><i class="sw" style="background:${m.color}"></i><span title="clique para tornar ativa">${m.name}</span><button title="renomear">✎</button><button title="excluir">✕</button>`;
+      d.innerHTML = `<input type="checkbox" ${m.visible ? 'checked' : ''} title="mostrar / incluir na média"><i class="sw" style="background:${ink(m.color)}"></i><span title="clique para tornar ativa">${m.name}</span><button title="renomear">✎</button><button title="excluir">✕</button>`;
       const [cb, , name, ren, del] = d.children;
       cb.onchange = () => { m.visible = cb.checked; save(); drawTop(); };
       name.onclick = () => { st.active = m.id; st.y = null; renderList(); redraw(); save(); };
@@ -632,7 +675,7 @@
   }
   async function measureSweep() {
     const m = processSweep({ ...await recordSweeps({ out: AP.outCh }), name: val('mName') });
-    m.dspState = val('dspState'); addMeasurement(m); bumpName(); showDelay(m.delayMs, undefined, 'Atraso do último sweep');
+    m.dspState = val('dspState'); m.mic = MICS[val('micSel')] || ''; addMeasurement(m); bumpName(); showDelay(m.delayMs, undefined, 'Atraso do último sweep');
     const qa = quality(m);
     setStatus(`Medição concluída · índice de qualidade ${qa.score}/100 (${qa.rating}) · atraso ${m.delayMs.toFixed(1)} ms · pico ${m.q.peakIn.toFixed(1)} dBFS`);
     if (qa.score < 50) st.lower = 'q'; syncTabs(); drawBottom();
@@ -648,7 +691,7 @@
     const N = 1 << +val('fftPow');
     const win = new Float64Array(N); let wsum = 0; for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N); wsum += win[i]; }
     const L = st.live = { src, N, win, wsum, lag: manualLag(), Sxx: new Float64Array(N / 2 + 1), Syy: new Float64Array(N / 2 + 1), Sxr: new Float64Array(N / 2 + 1), Sxi: new Float64Array(N / 2 + 1), n: 0, t0: performance.now() };
-    $('btnPink').textContent = '■ Desligar ruído rosa'; $('btnPink').className = 'stop full pn-only'; $('btnCapture').style.display = '';
+    $('btnPink').innerHTML = ic('stop') + 'Desligar ruído rosa'; $('btnPink').className = 'stop full pn-only'; $('btnCapture').style.display = '';
     if (st.lower === 'ir' || st.lower === 'q' || st.lower === 'eq') { st.lower = 'coh'; syncTabs(); }
     setStatus(L.lag === null ? 'Tempo real: procurando atraso…' : `Tempo real · atraso ${(L.lag / a.fs * 1000).toFixed(2)} ms (fixo)`);
     L.timer = setInterval(liveTick, 120);
@@ -657,7 +700,7 @@
     const L = st.live; if (!L) return;
     clearInterval(L.timer); try { L.src.stop(); } catch (e) { /* já parado */ }
     st.live = null;
-    $('btnPink').textContent = '🔊 Ligar ruído rosa'; $('btnPink').className = 'go full pn-only'; $('btnCapture').style.display = 'none'; setStatus('Ruído rosa desligado');
+    $('btnPink').innerHTML = ic('speaker') + 'Ligar ruído rosa'; $('btnPink').className = 'go full pn-only'; $('btnCapture').style.display = 'none'; setStatus('Ruído rosa desligado');
     redraw();
   }
   function readRing(arr, end, n, a) { const o = new Float64Array(n); for (let i = 0; i < n; i++) o[i] = arr[(end - n + i + a.RING * 4) & (a.RING - 1)]; return o; }
@@ -778,12 +821,19 @@
   function preamp() { const eq = D.eqDb(st.filters, +val('eqFs'), G); let mx = 0; G.forEach((f, i) => { if (f >= 20 && f <= 20000) mx = Math.max(mx, eq[i]); }); return -Math.ceil(mx * 10) / 10; }
   function updateKPIs() {
     const r = rms(activeMeas());
-    $('kBefore').textContent = r ? r[0].toFixed(2) + ' dB' : '—'; $('kAfter').textContent = r ? r[1].toFixed(2) + ' dB' : '—';
-    $('kPre').textContent = st.filters.length ? preamp().toFixed(1) + ' dB' : '—';
-    $('kRange').textContent = st.range ? `${fmtHz(st.range[0])}–${fmtHz(st.range[1])} Hz` : '—';
-    const qa = quality(activeMeas()); $('kQ').textContent = qa ? `${qa.score}/100` : '—'; $('kQ').style.color = qa ? scoreColor(qa.score) : '';
+    const vg = (v, d) => menos(+v.toFixed(d)).replace('.', ','), temEq = st.filters.some(f => f.enabled !== false);
+    $('kBefore').textContent = r ? vg(r[0], 2) : '—';
+    $('kArrow').hidden = !(r && temEq); $('kAfter').textContent = r && temEq ? vg(r[1], 2) : '';
+    const dl = r && temEq ? r[1] - r[0] : null;
+    $('kDelta').textContent = dl === null ? '' : (dl <= 0 ? '▼ ' : '▲ ') + vg(Math.abs(dl), 2); $('kDelta').className = 'delta' + (dl === null ? '' : dl <= 0 ? ' good' : ' bad');
+    $('kDelta').setAttribute('aria-label', dl === null ? '' : `${dl <= 0 ? 'melhora de' : 'piora de'} ${vg(Math.abs(dl), 2)} dB`);
+    $('kPre').textContent = st.filters.length ? vg(preamp(), 1) : '—';
+    $('kRange').textContent = st.range ? `${fmtHz(st.range[0])}–${fmtHz(st.range[1])} Hz`.replace(/\./g, ',') : 'definida pelo Auto-EQ';
+    const am = activeMeas(), qa = quality(am); $('kQ').textContent = qa ? qa.score : '—'; $('kQ').style.color = qa ? scoreColor(qa.score) : ''; $('kQname').textContent = am ? am.name : 'nenhuma medição ativa';
+    const n = st.filters.length, nOn = st.filters.filter(f => f.enabled !== false).length; $('kCount').textContent = n ? `${nOn} de ${n} ligados` : 'nenhum';
+    ['kBefore', 'kPre', 'kQ'].forEach(id => $(id).closest('.val').classList.toggle('semvalor', $(id).textContent === '—'));
     $('kMode').textContent = st.filters.length ? ({ flat: 'substituição completa', app: 'incremental (soma ao EQ já programado)' }[st.eqBasis] || 'estado do processador desconhecido') : '—';
-    $('kMode').style.color = st.filters.length && !['flat', 'app'].includes(st.eqBasis) ? 'var(--warn)' : '';
+    $('kMode').style.color = st.filters.length && !['flat', 'app'].includes(st.eqBasis) ? 'var(--warn)' : ''; $('kMode').title = $('kMode').textContent;
     renderPosReport();
   }
   // Efeito previsto do EQ em cada posição: as que entraram na média (ajuste) e as outras visíveis (validação)
@@ -808,7 +858,8 @@
   }
 
   // A11: com o perfil PA2, os filtros ficam nos valores que o processador aceita (o que está na tela = o que vai na folha)
-  const pa2Round = fl => val('procSel') === 'pa2' ? D.quantizePeq(fl, D.PA2) : fl;
+  const curProc = () => D.PROCESSORS[val('procSel')] || null; // perfil do processador escolhido (null = genérico)
+  const pa2Round = fl => curProc() ? D.quantizePeq(fl, curProc()) : fl;
   // ---------------- Tabela de filtros ----------------
   function renderTable() {
     const tb = $('fTable'); tb.innerHTML = '';
@@ -822,7 +873,7 @@
         <td><input type="checkbox" ${f.auto ? 'checked' : ''} title="desmarcado = filtro manual fixo (o Auto-EQ não mexe)"></td><td><button>✕</button></td>`;
       const ins = tr.querySelectorAll('input'), sel = tr.querySelector('select');
       const upd = () => { f.enabled = ins[0].checked; f.type = sel.value; f.fc = Math.max(5, +ins[1].value || f.fc); f.gain = +ins[2].value || 0; f.q = Math.max(0.05, +ins[3].value || f.q); f.auto = ins[4].checked; redraw(); save(); };
-      ins.forEach(x => x.onchange = () => { upd(); if (val('procSel') === 'pa2') Object.assign(f, D.quantizePeq([f], D.PA2)[0]); renderTable(); redraw(); save(); }); sel.onchange = upd;
+      ins.forEach(x => x.onchange = () => { upd(); if (curProc()) Object.assign(f, D.quantizePeq([f], curProc())[0]); renderTable(); redraw(); save(); }); sel.onchange = upd;
       tr.querySelector('button').onclick = () => { st.filters.splice(i, 1); renderTable(); redraw(); save(); };
       tb.appendChild(tr);
     });
@@ -839,6 +890,15 @@
     if (st.fileMode === 'house') { st.house = { f: t.f, v: t.v, name: file.name }; houseInfoTxt(); redraw(); save(); }
   };
   const pick = mode => { st.fileMode = mode; $('fileIn').click(); };
+  // microfone: só orientação de ligação e calibração (o app não inventa curva de calibração para nenhum modelo)
+  const MICS = { ecm999: 'Superlux ECM999', rtam: 'dbx RTA-M', ecm8000: 'Behringer ECM8000', emm6: 'Dayton Audio EMM-6', umik1: 'miniDSP UMIK-1', other: '' };
+  function micInfoTxt() {
+    const v = val('micSel'), usb = v === 'umik1';
+    $('micInfo').innerHTML = v === 'other' ? 'Use um microfone de medição omnidirecional. Microfone de voz não serve para EQ.'
+      : usb ? 'Microfone USB: escolha o próprio UMIK-1 em "Placa de entrada". Carregue o arquivo de calibração do SEU exemplar (pelo número de série) em "Calibração mic…".'
+      : `${MICS[v]}: microfone condensador com cabo XLR. Ligue na entrada 1 da UMC22 com o <b>+48V (phantom) ligado</b> e o Direct Monitor desligado. Se você tiver o arquivo de calibração do seu exemplar, carregue em "Calibração mic…". Sem ele, a resposta do próprio microfone entra junto na medição.`;
+  }
+  $('micSel').addEventListener('change', () => { micInfoTxt(); save(); });
   const calInfoTxt = () => $('calInfo').innerHTML = st.cal ? `Calibração: ${st.cal.name} <a href="#" id="calX">remover</a>` : 'Sem arquivo de calibração.';
   const houseInfoTxt = () => $('houseInfo').innerHTML = st.house ? `House curve: ${st.house.name} <a href="#" id="houseX">remover</a>` : '';
   document.addEventListener('click', e => {
@@ -905,7 +965,7 @@
   $('exBq').onclick = () => needF() && download('autoeq_biquads.txt', D.exportBiquads(st.filters, +val('eqFs')));
   $('exResp').onclick = () => { const m = activeMeas(); if (m) download(m.name + '.txt', D.exportResponse(measDb(m), G)); };
   $('exPred').onclick = () => { const m = activeMeas(); if (m && needF()) { const eq = D.eqDb(st.filters, +val('eqFs'), G); download(m.name + '_prevista.txt', D.exportResponse(measDb(m).map((v, i) => v + eq[i]), G)); } };
-  $('exPA2').onclick = () => { if (!needF()) return; try { download('dbx_PA2_eq_sala.txt', D.exportPA2Room(st.filters, modeNote())); } catch (e) { toast('Não exportado: ' + e.message); } };
+  $('exPA2').onclick = () => { const P = curProc(); if (!needF() || !P) return; try { download(`${P.name.replace(/[^\w]+/g, '_')}_eq_sala.txt`, D.exportProcRoom(st.filters, P, modeNote())); } catch (e) { toast('Não exportado: ' + e.message); } };
   $('exCopy').onclick = async () => { if (!needF()) return; await navigator.clipboard.writeText(D.exportAPO(st.filters, preamp())); toast('Filtros copiados no formato Equalizer APO.'); };
 
   // ---------------- Ligações de UI ----------------
@@ -924,7 +984,7 @@
     if (id === 'outCh') routeOut(AP.outCh); else startAudio().catch(audioError);
   });
   $('outLvl').oninput = () => { $('outLvlV').textContent = $('outLvl').value; if (st.audio) st.audio.out.gain.value = Math.pow(10, num('outLvl') / 20); save(); };
-  const cap = document.createElement('button'); cap.id = 'btnCapture'; cap.className = 'full'; cap.textContent = '📸 Capturar curva atual'; cap.style.display = 'none';
+  const cap = document.createElement('button'); cap.id = 'btnCapture'; cap.className = 'full'; cap.innerHTML = ic('camera') + 'Capturar curva atual'; cap.style.display = 'none';
   $('btnPink').after(cap); cap.classList.add('pn-only');
   cap.onclick = () => {
     const L = st.live, a = st.audio; if (!L || !L.raw) return;
@@ -934,7 +994,7 @@
     addMeasurement(m); bumpName(); toast(`Curva capturada · índice de qualidade ${quality(m).score}/100`);
   };
   $('btnPink').onclick = () => {
-    if (!st.audio) { toast('Ative o áudio na seção 1 primeiro.'); return; }
+    if (!st.audio) { toast('Ative o áudio no passo 1 (Equipamento) primeiro.'); return; }
     if (st.live) { stopLive(); return; }
     if (st.busy || st.audio.rec) { toast('Aguarde a medição terminar.'); return; }
     routeOut(AP.outCh); startLive();
@@ -980,32 +1040,138 @@
   document.querySelectorAll('aside input, aside select').forEach(e => { if (![...AUDIO_IDS, 'outLvl'].includes(e.id)) e.addEventListener('change', () => { save(); redraw(); }); });
   $('tLevel').addEventListener('change', () => { $('tAuto').checked = false; st.y = null; save(); redraw(); });
   window.addEventListener('resize', redraw);
+  // botão de tema (claro/escuro), guardado neste navegador
+  function applyTheme(t, salvar) {
+    if (t === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+    const b = $('btnTheme'), claro = t === 'light';
+    b.innerHTML = ic(claro ? 'moon' : 'sun'); b.title = claro ? 'Tema escuro' : 'Tema claro';
+    b.setAttribute('aria-label', claro ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
+    document.querySelector('meta[name="theme-color"]').content = claro ? '#ffffff' : '#16181d';
+    if (salvar) { try { localStorage.setItem('aeqm.theme', t); } catch (e) {} buildLegend(); renderList(); redraw(); }
+  }
+  applyTheme(isLight() ? 'light' : 'dark', false);
+  $('btnTheme').onclick = () => applyTheme(isLight() ? 'dark' : 'light', true);
   navigator.mediaDevices?.addEventListener?.('devicechange', () => listDevices().catch(() => {}));
 
   // Perfil do processador: no PA2 o Auto-EQ só pode usar o que cabe nele
   function applyProc() {
-    const p = val('procSel') === 'pa2', L = D.PA2;
+    const L = curProc(), p = !!L, roomMax = L ? (L.roomPeqMax || L.peqMax) : 30;
     if (p) {
-      $('maxF').value = Math.min(num('maxF'), L.peqMax); $('maxCut').value = Math.max(num('maxCut'), -L.peqGain); $('maxBoost').value = Math.min(num('maxBoost'), L.peqGain);
-      $('eqFs').value = String(L.fs); $('allowLS').checked = $('allowHS').checked = false;
+      $('maxF').value = Math.min(num('maxF'), roomMax); $('maxCut').value = Math.max(num('maxCut'), -L.peqGain); $('maxBoost').value = Math.min(num('maxBoost'), L.peqGain);
+      if (![...$('eqFs').options].some(o => o.value === String(L.fs))) $('eqFs').add(new Option(String(L.fs))); $('eqFs').value = String(L.fs); if (!L.shelf) $('allowLS').checked = $('allowHS').checked = false;
     }
-    $('maxF').max = p ? L.peqMax : 30; $('eqFs').disabled = $('allowLS').disabled = $('allowHS').disabled = p; $('exPA2').style.display = p ? '' : 'none';
-    $('procInfo').textContent = p ? 'Limites usados: 3 vias, 8 bandas PEQ por via, ±12 dB, delay até 10 ms por via.' : '';
+    $('maxF').max = roomMax; $('eqFs').disabled = p; $('allowLS').disabled = $('allowHS').disabled = p && !L.shelf; $('exPA2').style.display = p ? '' : 'none';
+    if (p) $('exPA2').textContent = `Folha para ${L.name}`;
+    const c = v => String(v).replace('.', ',');
+    if (!p) { $('procInfo').innerHTML = 'Sem limites de aparelho: o app usa os valores das opções.'; return; }
+    const linhas = [
+      ['Vias por canal', L.roomOnly ? 'não tem crossover (só EQ de sala)' : `até ${L.maxWays}`],
+      ...(L.roomOnly ? [] : [['PEQ por saída', `${L.peqMax} bandas`]]),
+      ['PEQ na entrada (EQ de sala)', L.roomPeqMax ? `${L.roomPeqMax} bandas` : 'não tem'],
+      ['Ganho do PEQ', `±${c(L.peqGain)} dB`],
+      [L.bwOct ? 'Largura do PEQ' : 'Q do PEQ', L.bwOct ? `${c(L.bwMin)} a ${c(L.bwMax)} oitava` : `${c(L.qMin)} a ${c(L.qMax)}`],
+      ['Delay por saída', `até ${c(L.delayMax)} ms (passo ${c(L.delayStep)} ms)`],
+      ['Taxa interna', `${c(L.fs / 1000)} kHz`],
+    ];
+    const notas = (L.notes || '').replace(/ASSUMID[OA]S?/g, m => `<span class="tag" title="O manual não informa: o app usa um valor conservador">${m}</span>`);
+    $('procInfo').innerHTML = `<table class="limits" aria-label="Limites do ${L.name}">${linhas.map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join('')}</table>`
+      + (notas ? `<details class="full"><summary class="hint">Observações do manual</summary><div class="hint">${notas}</div></details>` : '')
+      + (L.sources && L.sources.length ? `<div class="hint">Fonte: ${L.sources.map((u, i) => `<a href="${u}" target="_blank" rel="noopener">manual${L.sources.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ')}</div>` : '');
   }
   $('fcRun').onclick = runFilterCheck;
   $('procSel').addEventListener('change', () => { applyProc(); st.filters = pa2Round(st.filters); renderTable(); redraw(); save(); document.dispatchEvent(new Event('aeq-proc')); });
   ['maxF', 'maxCut', 'maxBoost'].forEach(id => $(id).addEventListener('change', () => { applyProc(); save(); }));
 
   // ---------------- API para o módulo de crossover (xover.js) ----------------
-  window.AEQ = { st, D, G, $, val, num, toast, setStatus, sleep, download, fmtHz, COLORS, C, PAD, setupCanvas, freqAxes, curve,
+  window.AEQ = { ink, isLight, ic, FONT, chartTitle, menos, curProc: () => curProc(), st, D, G, $, val, num, toast, setStatus, sleep, download, fmtHz, COLORS, C, PAD, setupCanvas, freqAxes, curve,
     targetOpts, computeTarget, quality, checkLevels, renderLevels, measDb, addMeasurement, recordSweeps, processSweep, redraw, renderList, save, simulate: { applyBq, fftConv },
     get audio() { return st.audio; }, activeMeas };
   function setMode(mode) {
     st.mode = mode;
     document.body.classList.toggle('xo', mode === 'xover');
     document.querySelectorAll('#modeTabs button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+    buildSteps(mode);
     redraw();
   }
+
+  // ---------------- Passos do painel (DESIGN.md, etapa 3) ----------------
+  // As seções continuam as mesmas (mesmos ids e código); aqui elas só são agrupadas em passos numerados, um conjunto por modo.
+  const STEPS = {
+    room: [
+      { id: 'equip', t: 'Equipamento', secs: ['sec-audio', 'sec-mic', 'sec-proc'] },
+      { id: 'medir', t: 'Medir', secs: ['sec-sig'] },
+      { id: 'analisar', t: 'Analisar', secs: ['sec-meas', 'sec-q', 'sec-crit'] },
+      { id: 'corrigir', t: 'Corrigir', secs: ['sec-target', 'sec-autoeq'] },
+      { id: 'exportar', t: 'Exportar e conferir', secs: ['sec-export', 'sec-check'] },
+    ],
+    xover: [
+      { id: 'equip', t: 'Equipamento e sistema', secs: ['sec-audio', 'sec-mic', 'sec-proc', 'sec-xo1'] },
+      { id: 'vias', t: 'Medir cada via', secs: ['sec-xo2'] },
+      { id: 'calc', t: 'Calcular, verificar e exportar', secs: ['sec-xo3'] },
+      { id: 'apoio', t: 'Apoio: medições, qualidade e alvo', secs: ['sec-meas', 'sec-q', 'sec-crit', 'sec-target'], extra: true },
+    ],
+  };
+  const ui = (() => { try { return JSON.parse(localStorage.getItem('aeqm.ui')) || {}; } catch { return {}; } })();
+  ui.open ||= {};
+  const saveUi = () => { try { localStorage.setItem('aeqm.ui', JSON.stringify(ui)); } catch {} };
+  let exportedAt = 0;
+  function buildSteps(mode) {
+    const host = $('steps'), hold = $('secHold');
+    host.querySelectorAll('details[id^="sec-"]').forEach(d => hold.append(d));
+    host.innerHTML = '';
+    STEPS[mode].forEach((S, k) => {
+      const key = mode + ':' + S.id, d = document.createElement('details');
+      d.className = 'step'; d.dataset.step = S.id; d.open = ui.open[key] ?? true;
+      d.innerHTML = `<summary class="stephead"><span class="stepnum${S.extra ? ' extra' : ''}" aria-hidden="true">${S.extra ? '' : k + 1}</span><span class="stepttl"><b>${S.extra ? '' : (k + 1) + ' · '}${S.t}</b><small class="stepsum"></small></span><svg class="ic chev" aria-hidden="true"><use href="#i-chev"/></svg></summary><div class="stepbody"></div>`;
+      d.addEventListener('toggle', () => { ui.open[key] = d.open; saveUi(); });
+      const body = d.querySelector('.stepbody'); S.secs.forEach(id => body.append($(id)));
+      host.append(d);
+    });
+    updateSteps();
+  }
+  function stepInfo(mode, id) {
+    const a = st.audio, P = curProc(), nF = st.filters.length, plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
+    const equip = () => ({ state: a ? 'ok' : 'todo', sum: [P ? P.name : 'processador genérico', MICS[val('micSel')] || 'microfone', a ? `áudio ativo, ${String(a.fs / 1000).replace('.', ',')} kHz` : 'áudio desligado'].join(' · ') });
+    if (mode === 'room') {
+      if (id === 'equip') return equip();
+      if (id === 'medir') return st.meas.length ? { state: 'ok', sum: plural(st.meas.length, 'medição na lista', 'medições na lista') } : { state: 'todo', sum: 'nenhuma medição ainda' };
+      if (id === 'analisar') { const m = activeMeas(), q = quality(m); return !m ? { state: 'todo', sum: 'escolha uma medição' } : { state: q.score >= 75 ? 'ok' : 'warn', sum: `${m.name} · qualidade ${q.score}/100` }; }
+      if (id === 'corrigir') return nF ? { state: 'ok', sum: plural(nF, 'filtro de EQ', 'filtros de EQ') } : { state: 'todo', sum: 'Auto-EQ ainda não calculado' };
+      if (id === 'exportar') return exportedAt ? { state: 'ok', sum: 'exportado nesta sessão' } : { state: 'todo', sum: nF ? 'pronto para exportar' : 'calcule o EQ antes' };
+    } else {
+      const X = window.XO && XO.getState(), xo = X && X.xo, res = X && X.res;
+      if (id === 'equip') { const e = equip(); if (xo) e.sum = `${xo.nWays} vias · ` + e.sum; return e; }
+      if (id === 'vias' && xo) { const n = xo.ways.filter(w => w.measId && st.meas.some(m => m.id === w.measId)).length; return { state: n === xo.ways.length ? 'ok' : 'todo', sum: `${n} de ${xo.ways.length} vias medidas` }; }
+      if (id === 'calc') { if (!res) return { state: 'todo', sum: 'ainda não calculado' }; const np = (res.problems || []).length;
+        return { state: np ? 'warn' : 'ok', sum: `planura prevista ±${res.flatness.toFixed(1).replace('.', ',')} dB` + (np ? ` · ${plural(np, 'aviso', 'avisos')}` : '') }; }
+      if (id === 'apoio') return { state: '', sum: plural(st.meas.length, 'medição', 'medições') };
+    }
+    return { state: 'todo', sum: '' };
+  }
+  const STATE_TXT = { ok: 'pronto', warn: 'atenção', todo: 'pendente' };
+  function updateSteps() {
+    $('steps').querySelectorAll('.step').forEach((d, k) => {
+      const { state, sum } = stepInfo(st.mode === 'xover' ? 'xover' : 'room', d.dataset.step), num = d.querySelector('.stepnum');
+      if (!num.classList.contains('extra')) { num.className = 'stepnum' + (state === 'ok' || state === 'warn' ? ' ' + state : ''); num.innerHTML = state === 'ok' ? ic('check') : state === 'warn' ? '!' : String(k + 1); }
+      const s = d.querySelector('.stepsum'); s.textContent = sum; s.className = 'stepsum' + (state === 'warn' ? ' warn' : '');
+      d.querySelector('summary').setAttribute('aria-label', `${d.querySelector('.stepttl b').textContent}: ${state ? STATE_TXT[state] + '. ' : ''}${sum}`);
+    });
+  }
+  function stepsKick() { if (stepsKick.f) stepsKick.f(); } // chamado por save(), que pode rodar antes desta parte existir
+  let stepsAgendado = false;
+  const stepsAgenda = () => { if (!stepsAgendado) { stepsAgendado = true; requestAnimationFrame(() => { stepsAgendado = false; updateSteps(); }); } };
+  $('sec-export').addEventListener('click', e => { if (e.target.closest('button')) { exportedAt = Date.now(); stepsAgenda(); } });
+  new MutationObserver(stepsAgenda).observe($('status'), { childList: true, characterData: true, subtree: true });
+  document.addEventListener('aeq-proc', stepsAgenda);
+  // gráfico vazio: leva ao passo certo (sem áudio ativo, primeiro o passo 1)
+  function openStep(id, secId, focusId) {
+    const d = $('steps').querySelector(`.step[data-step="${id}"]`); if (d) d.open = true;
+    if (secId) $(secId).open = true;
+    const el = $(focusId); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => el.focus(), 250); }
+  }
+  $('emMeasure').onclick = () => { if (!st.audio) { openStep('equip', 'sec-audio', 'btnAudio'); toast('Ative o áudio primeiro (passo 1).'); } else openStep('medir', 'sec-sig', 'btnMeasure'); };
+  $('emDemo').onclick = () => $('btnDemo').click();
+  stepsKick.f = stepsAgenda;
   $('modeTabs').onclick = e => { if (e.target.dataset.m) setMode(e.target.dataset.m); };
 
   // ---------------- Projeto: salvar / abrir / novo ----------------
@@ -1038,7 +1204,7 @@
     st.projectName = p.name || ''; showProjectName();
     setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); $('outLvlV').textContent = $('outLvl').value;
     if (window.XO) window.XO.restore(p.xover);
-    renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); save(); setMode(p.mode === 'xover' ? 'xover' : 'room');
+    renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); save(); setMode(p.mode === 'xover' ? 'xover' : 'room');
   }
   function showProjectName() { $('projName').textContent = st.projectName ? '· ' + st.projectName : ''; document.title = (st.projectName ? st.projectName + ' — ' : '') + 'AutoEQ Meter'; }
   async function saveProject() {
@@ -1080,9 +1246,88 @@
     renderList(); renderTable(); save(); redraw(); setStatus('Projeto novo: nenhuma medição.');
   };
 
+  // lista de processadores, agrupada por marca, a partir dos perfis do dsp.js
+  (() => { const sel = $('procSel'), cur = sel.value, groups = {};
+    Object.values(D.PROCESSORS).forEach(P => (groups[P.brand || P.name.split(' ')[0]] ||= []).push(P));
+    sel.innerHTML = Object.entries(groups).map(([b, list]) => `<optgroup label="${b}">${list.map(P => `<option value="${P.id}">${P.name}</option>`).join('')}</optgroup>`).join('') + '<option value="gen">Outro / genérico</option>';
+    sel.value = D.PROCESSORS[cur] || cur === 'gen' ? cur : 'pa2'; })();
+  // ---------------- Acessibilidade (DESIGN.md, etapa 1) ----------------
+  // Liga cada campo ao rótulo visível ao lado; campos em grupo (ex.: "de / até") recebem um nome a partir do rótulo do grupo.
+  // Roda no início e sempre que os painéis são redesenhados. Só mexe em atributos de acessibilidade.
+  const PARTES = { winL: 'esquerda', winR: 'direita', rL: 'comprimento', rW: 'largura', rH: 'altura', tLevel: 'nível', lfCut: 'frequência', lfSlope: 'inclinação',
+    hfCut: 'frequência', hfSlope: 'inclinação', lfRiseS: 'de (Hz)', lfRiseE: 'até (Hz)', hfFall: 'queda (dB/oit)', hfFallS: 'a partir de (Hz)', fLo: 'de (Hz)', fHi: 'até (Hz)', safeLo: 'mínima', safeHi: 'máxima' };
+  let a11yN = 0;
+  const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const emLinha = el => el.parentElement && el.parentElement.matches('.row') ? el.parentElement : null;
+  function groupLabel(el) {
+    let p = (emLinha(el) || el).previousElementSibling;
+    while (p && p.matches('.hint, br, small')) p = p.previousElementSibling;
+    return p && p.tagName === 'LABEL' && !p.querySelector('input, select, textarea') ? p : null;
+  }
+  // símbolos de estado em texto (✓ ⚠ ✖ ⏱ ℹ) viram ícones desenhados: no Windows alguns saem como emoji colorido
+  const GLIFOS = { '✓': ['check', 'ok', 'OK'], '✔': ['check', 'ok', 'OK'], '⚠': ['alert', 'warn', 'Atenção'], '✖': ['error', 'err', 'Erro'], '⏱': ['clock', 'warn', 'Tempo'], 'ℹ': ['info', 'info', 'Informação'] };
+  const GLIFO_RE = /[✓✔⚠✖⏱ℹ]️?/;
+  function glyphPass() {
+    for (const root of [$('passos'), document.querySelector('footer'), $('toast')]) {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => GLIFO_RE.test(n.nodeValue) && !n.parentElement.closest('option, select, textarea, button, script, style') ? 1 : 2 });
+      const nodes = []; while (w.nextNode()) nodes.push(w.currentNode);
+      for (const n of nodes) {
+        const frag = document.createDocumentFragment();
+        n.nodeValue.split(/([✓✔⚠✖⏱ℹ]️?)/).forEach(part => {
+          const g = GLIFOS[part.replace('️', '')];
+          if (!g) { if (part) frag.append(part); return; }
+          const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          sv.setAttribute('class', `gl gl-${g[1]}`); sv.setAttribute('role', 'img'); sv.setAttribute('aria-label', g[2]);
+          sv.innerHTML = `<use href="#i-${g[0]}"/>`; frag.append(sv);
+        });
+        n.replaceWith(frag);
+      }
+    }
+  }
+  function a11yPass() {
+    glyphPass();
+    document.querySelectorAll('input, select, textarea').forEach(el => {
+      if (el.type === 'hidden' || el.type === 'file' || el.hidden || el.getAttribute('aria-label') || (el.labels && el.labels.length)) return;
+      const td = el.closest('td');
+      if (td) { // tabela de filtros: nome da coluna + número da linha
+        const th = td.closest('table').querySelector(`thead th:nth-child(${td.cellIndex + 1}), tr:first-child th:nth-child(${td.cellIndex + 1})`);
+        el.setAttribute('aria-label', `${txt(th) || 'Valor'}, filtro ${td.parentElement.rowIndex}`); return;
+      }
+      const lab = groupLabel(el), linha = emLinha(el), irmaos = linha ? [...linha.querySelectorAll(':scope > input, :scope > select')] : [el];
+      if (lab && !linha && !lab.htmlFor) { if (!el.id) el.id = 'campo-' + (++a11yN); lab.htmlFor = el.id; return; }
+      if (lab) { const parte = PARTES[el.id] || PARTES[el.dataset.f] || (irmaos.length > 1 ? `${irmaos.indexOf(el) + 1} de ${irmaos.length}` : ''); el.setAttribute('aria-label', txt(lab) + (parte ? ' — ' + parte : '')); return; }
+      const titulo = linha && [...linha.children].find(c => c.matches('b, strong, span') && txt(c));
+      if (el.dataset.f === 'name') { el.setAttribute('aria-label', `Nome da ${txt(titulo) || 'via'}`); return; }
+      if (titulo) { el.setAttribute('aria-label', txt(titulo)); return; }
+      if (el.title) el.setAttribute('aria-label', el.title);
+      else if (el.placeholder) el.setAttribute('aria-label', el.placeholder);
+    });
+    // botões de escolha: anunciam qual está ligado
+    document.querySelectorAll('#modeTabs button, #lowerTabs button, #sigTabs button, .seg button').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('on')));
+    // botões só com símbolo (✕, ↑…) ganham nome; na tabela, com o número do filtro
+    const SIMB = { '✕': 'Remover', '×': 'Remover', '↑': 'Subir', '↓': 'Descer', '+': 'Adicionar' };
+    document.querySelectorAll('button').forEach(b => {
+      const t = txt(b); if (b.getAttribute('aria-label') || /[\p{L}\d]/u.test(t)) return;
+      const tr = b.closest('tr'); b.setAttribute('aria-label', (b.title || SIMB[t] || 'Botão') + (tr && tr.rowIndex ? ` filtro ${tr.rowIndex}` : ''));
+    });
+    // emojis dos botões não são lidos; o nome vem do texto
+    document.querySelectorAll('#projBtns button').forEach(b => { if (!b.getAttribute('aria-label')) b.setAttribute('aria-label', txt(b).replace(/^\W+\s*/u, '')); });
+    // descrição dos gráficos
+    const curvas = [...document.querySelectorAll('#legend label')].filter(l => { const c = l.querySelector('input'); return !c || c.checked; }).map(txt).filter(Boolean);
+    const xo = document.body.classList.contains('xo');
+    $('top').setAttribute('aria-label', xo ? 'Gráfico de magnitude das vias e da soma' : `Gráfico de magnitude, 20 Hz a 20 kHz${curvas.length ? ': ' + curvas.join(', ') : ''}`);
+    const vis = document.querySelector('#lowerTabs button.on');
+    $('bottom').setAttribute('aria-label', xo ? 'Gráfico de fase das vias' : `Gráfico de baixo: ${txt(vis) || 'fase'}`);
+  }
+  let a11yAgendado = false;
+  const a11yAgenda = () => { if (!a11yAgendado) { a11yAgendado = true; requestAnimationFrame(() => { a11yAgendado = false; a11yPass(); }); } };
+  new MutationObserver(a11yAgenda).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'checked'] });
+  document.addEventListener('change', a11yAgenda);
+  a11yAgenda();
   // ---------------- Inicialização ----------------
   load(); setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); $('outLvlV').textContent = $('outLvl').value;
-  buildLegend(); renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); syncTabs(); showProjectName();
+  buildLegend(); renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); syncTabs(); showProjectName();
+  buildSteps(st.mode === 'xover' ? 'xover' : 'room');
   fillChannels(2, 2); $('srSel').value = AP.srSel;
   if (navigator.mediaDevices) listDevices().catch(() => {});
   else { $('btnAudio').disabled = $('btnDetect').disabled = true; setStatus('Este navegador não dá acesso ao microfone aqui — abra via http://localhost'); }

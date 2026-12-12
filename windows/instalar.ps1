@@ -1,0 +1,45 @@
+# AutoEQ Meter — instalação para o usuário atual (não pede administrador)
+# Copia o app para %LOCALAPPDATA%\Programs\AutoEQ Meter e cria atalhos na Área de Trabalho e no Menu Iniciar.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+function Mensagem($texto, $botoes = 'OK') { [System.Windows.Forms.MessageBox]::Show($texto, 'AutoEQ Meter', $botoes) }
+
+try {
+  $origem = $PSScriptRoot
+  $destino = Join-Path $env:LOCALAPPDATA 'Programs\AutoEQ Meter'
+  if (-not (Test-Path -LiteralPath (Join-Path $origem 'app\index.html'))) { throw "Arquivos do app não encontrados em $origem. Extraia o .zip inteiro antes de instalar." }
+
+  # versão anterior: troca só os arquivos do programa (as medições ficam guardadas no navegador, não aqui)
+  if (Test-Path -LiteralPath (Join-Path $destino 'app')) { Remove-Item -LiteralPath (Join-Path $destino 'app') -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $destino | Out-Null
+  Copy-Item -LiteralPath (Join-Path $origem 'app') -Destination $destino -Recurse -Force
+  foreach ($f in 'servidor.ps1', 'desinstalar.ps1', 'autoeq.ico') { Copy-Item -LiteralPath (Join-Path $origem $f) -Destination $destino -Force }
+  # tira a marca "baixado da internet" dos arquivos copiados
+  Get-ChildItem -LiteralPath $destino -Recurse -File | Unblock-File
+
+  $ws = New-Object -ComObject WScript.Shell
+  $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  # ícone próprio do app; se faltar, usa o ícone de volume do Windows
+  $icone = Join-Path $destino 'autoeq.ico'
+  if (-not (Test-Path -LiteralPath $icone)) { $icone = Join-Path $env:SystemRoot 'System32\SndVol.exe' }
+  $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'AutoEQ Meter'
+  New-Item -ItemType Directory -Force -Path $menu | Out-Null
+
+  function Atalho($arquivo, $alvo, $argumentos, $desc) {
+    $l = $ws.CreateShortcut($arquivo)
+    $l.TargetPath = $alvo; $l.Arguments = $argumentos; $l.WorkingDirectory = $destino
+    $l.Description = $desc; $l.WindowStyle = 7
+    if (Test-Path -LiteralPath $icone) { $l.IconLocation = "$icone,0" }
+    $l.Save()
+  }
+  $abrir = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$destino\servidor.ps1`""
+  Atalho (Join-Path ([Environment]::GetFolderPath('Desktop')) 'AutoEQ Meter.lnk') $ps $abrir 'Medidor acústico, EQ de sala e crossover'
+  Atalho (Join-Path $menu 'AutoEQ Meter.lnk') $ps $abrir 'Medidor acústico, EQ de sala e crossover'
+  Atalho (Join-Path $menu 'Desinstalar AutoEQ Meter.lnk') $ps "-NoProfile -ExecutionPolicy Bypass -File `"$destino\desinstalar.ps1`"" 'Remove o AutoEQ Meter'
+
+  $r = Mensagem "AutoEQ Meter instalado.`n`nAtalhos criados na Área de Trabalho e no Menu Iniciar.`nPasta: $destino`n`nAbrir agora?" 'YesNo'
+  if ($r -eq 'Yes') { Start-Process -FilePath $ps -ArgumentList $abrir -WindowStyle Hidden }
+} catch {
+  Mensagem "A instalação não terminou:`n`n$($_.Exception.Message)"
+  exit 1
+}

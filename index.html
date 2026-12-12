@@ -3,24 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16181d">
+<meta name="color-scheme" content="dark light">
+<script>/* tema antes de desenhar, para não piscar */ try { if (localStorage.getItem('aeqm.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
 <title>AutoEQ Meter</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
-  :root { --bg:#16181d; --panel:#1f232a; --panel2:#272c35; --line:#343a46; --tx:#e6e9ef; --mut:#8d96a7; --acc:#3da9fc; --ok:#4cc38a; --warn:#f5a524; --bad:#f2555a; }
+  /* Tokens (DESIGN.md). Os nomes curtos antigos continuam valendo como apelidos. */
+  :root {
+    --color-bg:#16181d; --color-surface-1:#1f232a; --color-surface-2:#272c35; --color-border:#343a46; --color-border-strong:#6a7385;
+    --color-text:#e6e9ef; --color-text-muted:#9aa3b2; --color-accent:#3da9fc; --color-on-accent:#06121f;
+    --color-ok:#4cc38a; --color-warn:#f5a524; --color-bad:#f2555a; --color-on-bad:#1a0405; --color-focus:#8cc8ff;
+    --color-on-ok:#04150c; --color-accent-hover:#5bb8ff; --color-ok-hover:#62d49c; --color-bad-hover:#ff6d72; --color-hover:#323844; --color-hover-soft:#232832;
+    --color-info:#5b6475; --color-track:#0e1014; --color-divider:#2a2f39; --color-toast:#000000dd; --color-legend-bg:#1f232acc;
+    --motion-fast:120ms cubic-bezier(.2,0,0,1); color-scheme:dark;
+    --bg:var(--color-bg); --panel:var(--color-surface-1); --panel2:var(--color-surface-2); --line:var(--color-border); --tx:var(--color-text);
+    --mut:var(--color-text-muted); --acc:var(--color-accent); --ok:var(--color-ok); --warn:var(--color-warn); --bad:var(--color-bad);
+  }
+  /* Tema claro: mesmas funções, valores para fundo branco (contrastes conferidos em DESIGN.md) */
+  :root[data-theme="light"] {
+    --color-bg:#eef1f5; --color-surface-1:#ffffff; --color-surface-2:#f3f5f8; --color-border:#d6dbe3; --color-border-strong:#7b8494;
+    --color-text:#1a1d23; --color-text-muted:#566070; --color-accent:#0b6bbf; --color-on-accent:#ffffff;
+    --color-ok:#167a4a; --color-warn:#9a5800; --color-bad:#c62828; --color-on-bad:#ffffff; --color-focus:#0b6bbf;
+    --color-on-ok:#ffffff; --color-accent-hover:#095a9f; --color-ok-hover:#11653d; --color-bad-hover:#a82020; --color-hover:#e4e8ee; --color-hover-soft:#eef1f5;
+    --color-info:#8a93a3; --color-track:#e1e5eb; --color-divider:#e3e7ed; --color-toast:#1a1d23ee; --color-legend-bg:#ffffffd9;
+    color-scheme:light;
+  }
+  :root[data-theme="light"] .toast { color:#fff; }
+  /* foco visível só para teclado (WCAG 2.4.7) */
+  :focus { outline:none; }
+  :focus-visible { outline:2px solid var(--color-focus); outline-offset:2px; border-radius:4px; }
+  summary:focus-visible { outline-offset:-2px; }
+  .skip { position:absolute; left:8px; top:-40px; z-index:10; background:var(--color-accent); color:var(--color-on-accent); padding:6px 10px; border-radius:4px; font-weight:650; text-decoration:none; }
+  .skip:focus { top:8px; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration:0ms !important; animation-duration:0ms !important; } }
   * { box-sizing: border-box; }
-  body { margin:0; font:13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--tx); height:100vh; display:grid; grid-template-columns: minmax(420px,1fr) clamp(270px,28vw,330px); grid-template-rows: auto minmax(380px,1fr) auto; min-width:720px; }
-  header { grid-column:1/3; display:flex; align-items:center; gap:14px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
-  header .projname { color:var(--mut); font-size:12px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:-8px; }
+  body { margin:0; font:13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--tx); height:100vh; display:grid; grid-template-columns: minmax(420px,1fr) clamp(290px,28vw,360px); grid-template-rows: auto minmax(380px,1fr) auto; min-width:720px; }
+  header { grid-column:1/3; display:grid; grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr); align-items:center; gap:14px; height:48px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header .brand { display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; }
+  header .logo { width:24px; height:24px; flex:none; }
+  header .hright { display:flex; align-items:center; justify-content:flex-end; gap:12px; min-width:0; }
+  .modeseg { min-width:300px; }
+  #modeTabs.modeseg button { flex:1 0 auto; padding:6px 16px; white-space:nowrap; }
+  .filebtns { display:flex; gap:4px; }
+  .themebtn { background:transparent; border-color:transparent; color:var(--mut); padding:5px 7px; display:inline-flex; }
+  .themebtn:not(:disabled):hover { color:var(--tx); background:var(--panel2); }
+  .filebtns button { display:inline-flex; align-items:center; gap:6px; background:transparent; border-color:transparent; color:var(--mut); }
+  .filebtns button:not(:disabled):hover { color:var(--tx); background:var(--panel2); }
+  svg.ic { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; vertical-align:-3px; }
+  button > svg.ic:first-child { margin-right:6px; }
+  .filebtns button > svg.ic:first-child { margin-right:0; }
+  button > svg.ic:only-child { margin:0; } .item button > svg.ic { width:14px; height:14px; vertical-align:-2px; }
+  .viewbar { display:flex; align-items:center; gap:10px; height:36px; padding:0 14px; background:var(--panel); font-size:12px; }
+  .viewbar .vlabel { color:var(--mut); white-space:nowrap; } .viewbar .vlabel b { color:var(--tx); font-weight:600; }
+  .viewbar .vsep { width:1px; height:18px; background:var(--line); }
+  .views { display:flex; gap:2px; height:100%; }
+  .views button { background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; color:var(--mut); padding:0 10px; height:100%; }
+  .views button:not(:disabled):hover { color:var(--tx); background:transparent; }
+  .views button.on { color:var(--tx); border-bottom-color:var(--acc); font-weight:600; }
+  @media (max-width:1180px) { .filebtns .lbl { display:none; } .viewbar .vlabel:first-child, .viewbar .vsep { display:none; } }
+  @media (max-width:900px) { header .projname { display:none; } .modeseg { min-width:0; } #modeTabs.modeseg button { padding:6px 10px; } header { gap:8px; } }
+  header .projname { color:var(--mut); font-size:12px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-left:8px; border-left:1px solid var(--line); }
+  header .projname:empty { display:none; }
   header h1 { white-space:nowrap; font-size:15px; margin:0; font-weight:650; letter-spacing:.2px; }
-  header .status { margin-left:auto; text-align:right; font-size:12px; color:var(--mut); font-variant-numeric: tabular-nums; }
+  header .status { text-align:right; font-size:12px; color:var(--mut); font-variant-numeric: tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .tabs { display:flex; gap:4px; }
   .tabs button { background:transparent; border:1px solid transparent; color:var(--mut); }
+  .tabs button:not(:disabled):hover { color:var(--tx); background:var(--panel2); }
   .tabs button.on { color:var(--tx); border-color:var(--line); background:var(--panel2); }
-  main { display:grid; grid-template-rows: 1.15fr 1fr; min-height:0; gap:2px; background:var(--line); }
+  main { display:grid; grid-template-rows: auto 1.15fr 1fr; min-height:0; gap:1px; background:var(--line); }
+  body.xo main { grid-template-rows: 1.15fr 1fr; }
   .chart { position:relative; min-height:0; border-bottom:1px solid var(--line); }
   canvas { width:100%; height:100%; display:block; }
   .legend { position:absolute; top:8px; right:14px; display:flex; gap:10px; flex-wrap:wrap; font-size:12px; }
-  .legend label { display:flex; align-items:center; gap:4px; cursor:pointer; background:#1f232acc; padding:2px 6px; border-radius:4px; }
-  .legend i { width:14px; height:3px; display:inline-block; border-radius:2px; }
+  .legend label { display:flex; align-items:center; gap:4px; cursor:pointer; background:var(--color-legend-bg); padding:2px 6px; border-radius:4px; }
+  .legend i { width:16px; height:3px; display:inline-block; border-radius:2px; background:var(--c); }
+  .legend i.dash { background:repeating-linear-gradient(90deg, var(--c) 0 5px, transparent 5px 8px); }
+  .legend label:has(input:not(:checked)) { color:var(--mut); text-decoration:line-through; }
+  .legend label:has(input:not(:checked)) i { opacity:.35; }
+  .empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; padding:24px; pointer-events:none; }
+  .empty[hidden] { display:none; }
+  .empty > * { pointer-events:auto; } .empty b { font-size:15px; } .empty span { color:var(--mut); max-width:380px; }
   .readout { position:absolute; left:60px; top:8px; color:var(--mut); font-variant-numeric: tabular-nums; pointer-events:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; grid-row:2/4; grid-column:2; }
   details { border-bottom:1px solid var(--line); }
@@ -28,12 +95,13 @@
   details > div { padding:2px 12px 12px; display:grid; grid-template-columns: 1fr 1fr; gap:6px 8px; align-items:center; }
   details > div > .full { grid-column:1/3; }
   label.f { color:var(--mut); font-size:12px; }
-  input, select, button { font:inherit; color:var(--tx); background:var(--panel2); border:1px solid var(--line); border-radius:5px; padding:4px 6px; min-width:0; }
+  input, select, button { font:inherit; color:var(--tx); background:var(--panel2); border:1px solid var(--color-border-strong); border-radius:5px; padding:4px 6px; min-width:0; transition:background var(--motion-fast), border-color var(--motion-fast); }
+  button:not(:disabled):hover { background:var(--color-hover); }
   input[type=checkbox] { width:auto; }
   button { cursor:pointer; padding:5px 10px; }
-  button.pri { background:var(--acc); border-color:var(--acc); color:#06121f; font-weight:650; }
-  button.go { background:var(--ok); border-color:var(--ok); color:#04150c; font-weight:650; }
-  button.stop { background:var(--bad); border-color:var(--bad); color:#fff; }
+  button.pri { background:var(--acc); border-color:var(--acc); color:var(--color-on-accent); font-weight:650; }
+  button.go { background:var(--ok); border-color:var(--ok); color:var(--color-on-ok); font-weight:650; }
+  button.stop { background:var(--bad); border-color:var(--bad); color:var(--color-on-bad); font-weight:650; }
   button:disabled { opacity:.45; cursor:default; }
   .row { display:flex; gap:6px; align-items:center; }
   .chk { display:flex; gap:6px; align-items:center; grid-column:1/3; color:var(--tx); }
@@ -46,7 +114,20 @@
   .item span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
   .item button { padding:1px 6px; font-size:11px; }
   footer { grid-column:1; border-top:1px solid var(--line); background:var(--panel); max-height:28vh; overflow:auto; }
-  .eqbar { display:flex; gap:8px; align-items:center; padding:8px 12px; flex-wrap:wrap; position:sticky; top:0; background:var(--panel); }
+  .eqbar { display:flex; gap:8px; align-items:center; padding:6px 12px; flex-wrap:wrap; background:var(--panel); }
+  .eqbar .count { color:var(--mut); font-variant-numeric:tabular-nums; } .eqbar #btnAdd { margin-left:auto; }
+  .ftop { position:sticky; top:0; z-index:1; background:var(--panel); border-bottom:1px solid var(--line); }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:1px; background:var(--line); border-bottom:1px solid var(--line); }
+  .kpi-t { background:var(--panel); padding:7px 12px; display:flex; flex-direction:column; min-width:0; }
+  .kpi-t.main { grid-column:span 2; }
+  .kpi-t .lab { font-size:12px; color:var(--mut); }
+  .kpi-t .val { font-size:22px; font-weight:650; line-height:1.25; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kpi-t .val small { font-size:13px; font-weight:500; color:var(--mut); }
+  .kpi-t .val.semvalor small { display:none; } .kpi-t .val.semvalor { color:var(--mut); }
+  .kpi-t .val.txt { font-size:14px; line-height:1.9; }
+  .kpi-t .sub { font-size:12px; color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kpi-t .arrow { color:var(--mut); font-weight:400; }
+  .delta { font-size:13px; font-weight:650; margin-left:4px; } .delta.good { color:var(--ok); } .delta.bad { color:var(--bad); }
   .eqbar .kpi { color:var(--mut); }
   .eqbar .kpi b { color:var(--tx); font-variant-numeric: tabular-nums; }
   table { border-collapse:collapse; width:100%; font-variant-numeric: tabular-nums; }
@@ -60,12 +141,13 @@
   .score b { font-size:26px; font-variant-numeric: tabular-nums; }
   .score span { color:var(--mut); }
   .fd { grid-column:1/3; border-left:3px solid var(--mut); background:var(--panel2); padding:5px 8px; border-radius:0 5px 5px 0; }
-  .fd.err { border-color:var(--bad); } .fd.warn { border-color:var(--warn); } .fd.info { border-color:#5b6475; }
-  .fd b { display:block; font-weight:600; } .fd small { color:var(--mut); display:block; margin-top:2px; }
+  .fd.err { border-color:var(--bad); } .fd.warn { border-color:var(--warn); } .fd.info { border-color:var(--color-info); }
+  .fd > b { display:block; font-weight:600; } .fd small b { font-weight:650; color:var(--tx); } .fd small { color:var(--mut); display:block; margin-top:2px; }
   .mini { grid-column:1/3; width:100%; font-size:12px; } .mini td, .mini th { padding:2px 4px; text-align:center; }
-  .toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#000d; padding:8px 14px; border-radius:6px; display:none; z-index:5; }
+  button.pri:not(:disabled):hover { background:var(--color-accent-hover); } button.go:not(:disabled):hover { background:var(--color-ok-hover); } button.stop:not(:disabled):hover { background:var(--color-bad-hover); }
+  .toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--color-toast); padding:8px 14px; border-radius:6px; display:none; z-index:5; }
   body.xo .room-only{display:none !important} body:not(.xo) .xo-only{display:none !important}
-  #modeTabs button.on{background:var(--acc);color:#fff}
+  #modeTabs button.on{background:var(--acc);border-color:var(--acc);color:var(--color-on-accent);font-weight:650}
   .waycard{background:var(--panel2);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
   .waycard .g2{display:grid;grid-template-columns:1fr 1fr;gap:4px 6px;align-items:center}
   .waycard input,.waycard select{min-width:0;width:100%}
@@ -73,23 +155,80 @@
   .lvl{display:flex;flex-direction:column;gap:3px;background:var(--panel2);padding:6px 8px;border-radius:5px}
   .lvlrow{display:grid;grid-template-columns:38px 1fr 74px;gap:6px;align-items:center;font-size:12px}
   .lvlrow span{color:var(--mut)} .lvlrow em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
-  .lvlrow i{position:relative;height:8px;background:#0e1014;border-radius:4px;overflow:hidden}
-  .lvlrow b{position:absolute;left:0;top:0;bottom:0;border-radius:4px} .lvlrow u{position:absolute;top:0;bottom:0;border:1px solid #4cc38a99;border-radius:3px}
+  .lvlrow i{position:relative;height:8px;background:var(--color-track);border-radius:4px;overflow:hidden}
+  .lvlrow b{position:absolute;left:0;top:0;bottom:0;border-radius:4px} .lvlrow u{position:absolute;top:0;bottom:0;border:1px solid color-mix(in srgb, var(--ok) 60%, transparent);border-radius:3px}
   .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
   .seg button{flex:1;border:0;border-radius:0;background:transparent;color:var(--mut);padding:6px 4px}
-  .seg button.on{background:var(--acc);color:#fff}
+  .seg button.on{background:var(--acc);color:var(--color-on-accent);font-weight:650}
   .sig-live .sw-only, .sig-sweep .pn-only{display:none !important}
-  button.stop{background:var(--bad);color:#fff}
+  /* Passos (DESIGN.md etapa 3) */
+  .step { border-bottom:1px solid var(--line); }
+  .step > summary.stephead { display:flex; align-items:center; gap:10px; padding:10px 12px; list-style:none; font-weight:400; }
+  .step > summary.stephead::-webkit-details-marker { display:none; }
+  .step > summary.stephead:hover { background:var(--color-hover-soft); }
+  .stepnum { width:24px; height:24px; flex:none; border-radius:50%; border:1.5px solid var(--color-border-strong); display:grid; place-items:center; font-size:12px; font-weight:650; color:var(--mut); font-variant-numeric:tabular-nums; transition:background var(--motion-fast), border-color var(--motion-fast); }
+  .stepnum.ok { background:var(--ok); border-color:var(--ok); color:var(--color-on-accent); }
+  .stepnum.warn { background:var(--warn); border-color:var(--warn); color:var(--color-on-accent); }
+  .stepnum.extra { border-style:dashed; }
+  .stepnum svg.ic { width:14px; height:14px; stroke-width:2.5; margin:0; }
+  .stepttl { display:flex; flex-direction:column; min-width:0; flex:1; }
+  .stepttl b { font-size:13px; font-weight:650; letter-spacing:.02em; }
+  .stepsum { color:var(--mut); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .stepsum.warn { color:var(--warn); }
+  .step > summary .chev { color:var(--mut); transition:transform var(--motion-fast); margin:0; }
+  .step[open] > summary .chev { transform:rotate(90deg); }
+  .step > .stepbody { display:block; padding:0 0 6px; }
+  .step .stepbody > details { border-bottom:0; border-top:1px solid var(--color-divider); }
+  .step .stepbody > details > summary { padding:7px 12px 7px 20px; font-size:12px; font-weight:600; color:var(--mut); }
+  .step .stepbody > details > summary:hover { color:var(--tx); }
+  /* símbolos de estado nos avisos e listas */
+  svg.gl { width:14px; height:14px; vertical-align:-2px; margin:0 2px 0 0; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .gl-ok { color:var(--ok); } .gl-warn { color:var(--warn); } .gl-err { color:var(--bad); } .gl-info { color:var(--acc); }
+  /* tabela de limites do processador */
+  .limits { grid-column:1/3; width:100%; font-size:12px; border-collapse:collapse; }
+  .limits th { text-align:left; color:var(--mut); font-weight:400; padding:3px 0; border-top:1px solid var(--line); width:48%; }
+  .limits td { color:var(--tx); text-align:right; padding:3px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; font-size:10px; font-weight:650; letter-spacing:.04em; padding:1px 5px; border-radius:3px; background:color-mix(in srgb, var(--warn) 13%, transparent); color:var(--warn); border:1px solid color-mix(in srgb, var(--warn) 33%, transparent); vertical-align:1px; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="var(--color-accent)"/><path d="M5 19c3 0 4-8 7-8s3 10 6 10 3-6 5-6 3 2 4 2" fill="none" stroke="var(--color-on-accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3"/><rect x="7" y="13" width="10" height="6" rx="1"/></symbol>
+    <symbol id="i-levels" viewBox="0 0 24 24"><path d="M5 20v-5M10 20V9M15 20v-8M20 20V4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.4v.1"/></symbol>
+    <symbol id="i-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  </defs>
+</svg>
+<a class="skip" href="#passos">Pular para os ajustes</a>
 <header>
-  <h1>AutoEQ Meter</h1>
-  <span id="projName" class="projname"></span>
-  <div class="tabs" id="projBtns"><button id="btnNew" title="Zerar: começar um projeto novo (pergunta se quer salvar o atual)">🆕 Novo</button><button id="btnOpen" title="Abrir um projeto salvo (.aeqm.json)">📂 Abrir</button><button id="btnSave" title="Salvar medições, cálculos e ajustes num arquivo com nome">💾 Salvar</button></div>
-  <input type="file" id="projIn" accept=".json,application/json" hidden>
-  <div class="tabs" id="modeTabs"><button data-m="room" class="on">Sala / EQ</button><button data-m="xover">Vias / Crossover</button></div>
-  <div class="tabs room-only" id="lowerTabs">
+  <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>AutoEQ Meter</h1><span id="projName" class="projname"></span></div>
+  <div class="seg modeseg" id="modeTabs" role="group" aria-label="Modo de trabalho"><button data-m="room" class="on">Sala / EQ</button><button data-m="xover">Vias / Crossover</button></div>
+  <div class="hright">
+    <div class="status" id="status" role="status" aria-live="polite">Parado</div>
+    <div class="filebtns" id="projBtns" role="group" aria-label="Projeto"><button id="btnNew" title="Zerar: começar um projeto novo (pergunta se quer salvar o atual)"><svg class="ic" aria-hidden="true"><use href="#i-new"/></svg><span class="lbl">Novo</span></button><button id="btnOpen" title="Abrir um projeto salvo (.aeqm.json)"><svg class="ic" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Abrir</span></button><button id="btnSave" title="Salvar medições, cálculos e ajustes num arquivo com nome"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg><span class="lbl">Salvar</span></button></div>
+    <button id="btnTheme" class="themebtn" type="button"></button>
+    <input type="file" id="projIn" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main aria-label="Gráficos">
+  <div class="viewbar room-only"><span class="vlabel">Gráfico de cima: <b>Magnitude</b></span><span class="vsep"></span><span class="vlabel" id="lowerLbl">Gráfico de baixo:</span>
+  <div class="views" id="lowerTabs" role="group" aria-labelledby="lowerLbl">
     <button data-v="ph" class="on">Fase</button>
     <button data-v="ir">Impulso</button>
     <button data-v="rta">RTA</button>
@@ -97,21 +236,25 @@
     <button data-v="eq">Filtros</button>
     <button data-v="q">Qualidade</button>
   </div>
-  <div class="status" id="status">Parado</div>
-</header>
-
-<main>
+  </div>
   <div class="chart" id="topWrap">
-    <canvas id="top"></canvas>
+    <canvas id="top" role="img" aria-label="Gráfico de magnitude"></canvas>
     <div class="readout room-only" id="readout"></div>
     <div class="legend room-only" id="legend"></div>
+    <div class="empty room-only" id="emptyTop" hidden>
+      <b>Nenhuma medição ainda</b>
+      <span>Ative o áudio e meça a primeira posição, ou veja o app funcionando com uma sala simulada.</span>
+      <div class="row"><button class="pri" id="emMeasure">Medir agora</button><button id="emDemo">Ver demonstração</button></div>
+    </div>
   </div>
-  <div class="chart"><canvas id="bottom"></canvas></div>
+  <div class="chart"><canvas id="bottom" role="img" aria-label="Gráfico de fase"></canvas></div>
 </main>
 
-<aside>
-  <details open>
-    <summary>1 · Placa de áudio e gerador</summary>
+<aside id="passos" tabindex="-1" aria-label="Ajustes e passos">
+  <div id="steps"></div>
+  <div id="secHold" hidden>
+  <details open id="sec-audio">
+    <summary>Placa de áudio e gerador</summary>
     <div>
       <label class="f full" for="inDev">Placa de entrada (microfone)</label>
       <select id="inDev" class="full"></select>
@@ -136,32 +279,42 @@
     </div>
   </details>
 
-  <details open>
+  <details open id="sec-mic">
+    <summary>Microfone e calibração</summary>
+    <div>
+      <label class="f full" for="micSel">Microfone de medição</label>
+      <select id="micSel" class="full"><option value="ecm999" selected>Superlux ECM999</option><option value="rtam">dbx RTA-M</option><option value="ecm8000">Behringer ECM8000</option><option value="emm6">Dayton Audio EMM-6</option><option value="umik1">miniDSP UMIK-1 (USB)</option><option value="other">Outro</option></select>
+      <div class="hint full" id="micInfo"></div>
+      <button id="btnCal" class="full">Carregar calibração do microfone…</button>
+      <div class="hint" id="calInfo">Sem arquivo de calibração.</div>
+    </div>
+  </details>
+  <details open id="sec-proc">
     <summary>Processador (DSP)</summary>
     <div>
       <label class="f" for="procSel">Modelo</label>
       <select id="procSel"><option value="pa2" selected>dbx DriveRack PA2</option><option value="gen">Outro / genérico</option></select>
-      <div class="hint" id="procInfo"></div>
+      <div class="full" id="procInfo"></div>
     </div>
   </details>
 
-  <details open class="xo-only">
-    <summary>V1 · Questionário do sistema</summary>
+  <details open class="xo-only" id="sec-xo1">
+    <summary>Questionário do sistema</summary>
     <div id="xoSetup"></div>
   </details>
-  <details open class="xo-only">
-    <summary>V2 · Medir cada via</summary>
+  <details open class="xo-only" id="sec-xo2">
+    <summary>Vias</summary>
     <div id="xoMeasure"></div>
   </details>
-  <details open class="xo-only">
-    <summary>V3 · Calcular, verificar e exportar</summary>
+  <details open class="xo-only" id="sec-xo3">
+    <summary>Cálculo e folha do processador</summary>
     <div id="xoCalc"></div>
   </details>
 
-  <details open class="room-only">
-    <summary>2 · Medição</summary>
+  <details open class="room-only" id="sec-sig">
+    <summary>Sinal e medição</summary>
     <div>
-      <div class="seg full" id="sigTabs" role="tablist"><button data-s="sweep" class="on">Sweep</button><button data-s="live">Ruído rosa (tempo real)</button></div>
+      <div class="seg full" id="sigTabs" role="group" aria-label="Sinal de teste"><button data-s="sweep" class="on">Sweep</button><button data-s="live">Ruído rosa (tempo real)</button></div>
       <select id="sig" hidden><option value="sweep">Sweep</option><option value="live">Ruído rosa</option></select>
       <label class="f sw-only">Duração do sweep (s)</label>
       <select id="sweepLen" class="sw-only"><option>1.5</option><option selected>3</option><option>6</option><option>12</option></select>
@@ -177,39 +330,37 @@
       <select id="dspState" class="full" title="Evita corrigir duas vezes: diz se a medição já inclui um EQ programado"><option value="flat">Plano (sem EQ de sala programado)</option><option value="app">Com o EQ deste app já programado</option><option value="other">Com outro EQ / não sei</option></select>
       <label class="f full">Nome da medição</label>
       <input id="mName" class="full" value="Posição 1">
-      <button id="btnLevels" class="full" disabled title="Grava 1 s de silêncio e toca um sweep curto para conferir nível, ruído e folga">🎚 Checar níveis</button>
+      <button id="btnLevels" class="full" disabled title="Grava 1 s de silêncio e toca um sweep curto para conferir nível, ruído e folga"><svg class="ic" aria-hidden="true"><use href="#i-levels"/></svg>Checar níveis</button>
       <div id="lvlBox" class="full"></div>
       <label class="f" for="dlyMs">Atraso (ms)</label>
       <input id="dlyMs" type="number" step="0.01" min="0" placeholder="auto">
-      <button id="btnFind" class="full" disabled title="Toca ruído rosa por ~2 s e acha o atraso entre a referência e o microfone">🔍 Delay finder</button>
+      <button id="btnFind" class="full" disabled title="Toca ruído rosa por ~2 s e acha o atraso entre a referência e o microfone"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Delay finder</button>
       <div class="hint" id="dlyInfo">Vazio = automático. No tempo real, o atraso alinha a referência ao microfone.</div>
       <button id="btnMeasure" class="go full sw-only" disabled>▶ Medir (sweep)</button>
       <div class="hint sw-only">O sweep acha o atraso sozinho, pelo pico do impulso, e mostra o resultado acima.</div>
-      <button id="btnPink" class="go full pn-only" disabled>🔊 Ligar ruído rosa</button>
+      <button id="btnPink" class="go full pn-only" disabled><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>Ligar ruído rosa</button>
       <div class="hint pn-only">Com o ruído rosa ligado, o gráfico de cima mostra a resposta em tempo real (mais forte onde a coerência é alta) e o de baixo, RTA ou coerência. Use <b>Capturar</b> para guardar a curva.</div>
     </div>
   </details>
 
-  <details open>
-    <summary>3 · Medições</summary>
+  <details open id="sec-meas">
+    <summary>Medições</summary>
     <div>
       <div class="list" id="mList"></div>
       <button id="btnAvg">Média das marcadas</button>
       <button id="btnImport">Importar .txt</button>
-      <button id="btnCal">Calibração mic…</button>
       <button id="btnDemo">Sala de demonstração</button>
-      <div class="hint" id="calInfo">Sem arquivo de calibração.</div>
       <label class="f">Suavização (exibição)</label>
       <select id="smView"><option value="0">nenhuma</option><option value="48">1/48</option><option value="24">1/24</option><option value="12">1/12</option><option value="6" selected>1/6</option><option value="3">1/3</option><option value="var">variável</option></select>
     </div>
   </details>
 
-  <details open>
+  <details open id="sec-q">
     <summary>Qualidade da medição ativa</summary>
     <div id="qPanel"><div class="hint">Faça ou selecione uma medição.</div></div>
   </details>
 
-  <details>
+  <details id="sec-crit">
     <summary>Critérios de qualidade e ambiente</summary>
     <div>
       <label class="f">SNR mínimo (dB)</label><input id="cSnr" type="number" value="30">
@@ -225,8 +376,8 @@
     </div>
   </details>
 
-  <details open>
-    <summary>4 · Curva-alvo (target)</summary>
+  <details open id="sec-target">
+    <summary>Curva-alvo (target)</summary>
     <div>
       <label class="f">Tipo</label>
       <select id="tType"><option value="full">Faixa completa</option><option value="bass">Limitada em graves (HPF)</option><option value="sub">Subwoofer</option></select>
@@ -247,8 +398,8 @@
     </div>
   </details>
 
-  <details open class="room-only">
-    <summary>5 · Tarefas de filtro (Auto-EQ)</summary>
+  <details open class="room-only" id="sec-autoeq">
+    <summary>Auto-EQ</summary>
     <div>
       <label class="f">Faixa de ajuste (Hz)</label>
       <div class="row"><input id="fLo" type="number" value="20" style="width:60px"><input id="fHi" type="number" value="300" style="width:65px"></div>
@@ -268,14 +419,14 @@
       <label class="chk"><input type="checkbox" id="cross" checked>Só entre os cruzamentos com o alvo</label>
       <label class="chk"><input type="checkbox" id="useW" checked>Ponderar por frequência (SNR, distorção, repetição, coerência)</label>
       <label class="chk"><input type="checkbox" id="noNull" checked>Não reforçar cancelamentos (nulos)</label>
-      <button id="btnEQ" class="pri full">⚙ Casar resposta com o alvo</button>
+      <button id="btnEQ" class="pri full"><svg class="ic" aria-hidden="true"><use href="#i-tune"/></svg>Casar resposta com o alvo</button>
       <button id="btnOpt">Otimizar (manter)</button>
       <button id="btnClear">Limpar filtros</button>
     </div>
   </details>
 
-  <details open class="room-only">
-    <summary>6 · Exportar</summary>
+  <details open class="room-only" id="sec-export">
+    <summary>Exportar</summary>
     <div>
       <button id="exPA2" class="full">Folha para dbx PA2</button>
       <button id="exAPO">Equalizer APO</button>
@@ -287,8 +438,8 @@
       <button id="exCopy" class="full">Copiar filtros (APO)</button>
     </div>
   </details>
-  <details class="room-only">
-    <summary>7 · Conferir o EQ no processador (elétrico)</summary>
+  <details class="room-only" id="sec-check">
+    <summary>Conferir o EQ no processador (elétrico)</summary>
     <div>
       <div class="hint full">Confere se o processador aplica os filtros como o app prevê, sem sala nem microfone no meio:
         <br>1) Abaixe ou desligue os amplificadores (o sinal não precisa sair nas caixas).
@@ -301,20 +452,22 @@
       <div id="fcOut" class="full"></div>
     </div>
   </details>
+  </div>
 </aside>
 
-<footer>
+<footer aria-label="Resultados e filtros de EQ">
   <div class="xo-only" id="xoFooter"></div>
   <div class="room-only">
-  <div class="eqbar">
-    <b>Filtros de EQ</b>
-    <button id="btnAdd">+ filtro</button>
-    <span class="kpi">Desvio RMS antes: <b id="kBefore">—</b></span>
-    <span class="kpi">depois: <b id="kAfter">—</b></span>
-    <span class="kpi">Headroom (preamp): <b id="kPre">—</b></span>
-    <span class="kpi">Faixa: <b id="kRange">—</b></span>
-    <span class="kpi" title="Índice heurístico 0–100, não é probabilidade. Veja a aba Qualidade.">Índice de qualidade: <b id="kQ">—</b></span>
-    <span class="kpi">Exportação: <b id="kMode">—</b></span>
+  <div class="ftop">
+  <div class="kpis" role="group" aria-label="Resultados">
+    <div class="kpi-t main"><span class="lab">Desvio do alvo (RMS)</span>
+      <span class="val"><span id="kBefore">—</span><span class="arrow" id="kArrow" hidden> → </span><span id="kAfter"></span> <small>dB</small> <span class="delta" id="kDelta"></span></span>
+      <span class="sub">faixa <span id="kRange">—</span></span></div>
+    <div class="kpi-t"><span class="lab">Headroom (preamp)</span><span class="val"><span id="kPre">—</span> <small>dB</small></span><span class="sub">baixe a entrada nisso</span></div>
+    <div class="kpi-t" title="Índice heurístico 0–100, não é probabilidade. Veja a aba Qualidade."><span class="lab">Índice de qualidade</span><span class="val"><span id="kQ">—</span> <small>/100</small></span><span class="sub" id="kQname">medição ativa</span></div>
+    <div class="kpi-t"><span class="lab">Exportação</span><span class="val txt" id="kMode">—</span><span class="sub">como o EQ entra no processador</span></div>
+  </div>
+  <div class="eqbar"><b>Filtros de EQ</b><span class="count" id="kCount"></span><button id="btnAdd">+ filtro</button></div>
   </div>
   <div id="posReport" style="padding:0 12px 8px"></div>
   <table><thead><tr><th>#</th><th>On</th><th>Tipo</th><th>Freq (Hz)</th><th>Ganho (dB)</th><th>Q</th><th>BW (oit)</th><th>Auto</th><th></th></tr></thead><tbody id="fTable"></tbody></table>
@@ -322,9 +475,9 @@
 </footer>
 
 <input type="file" id="fileIn" accept=".txt,.csv,.frd,.cal" hidden>
-<div class="toast" id="toast"></div>
-<script src="dsp.js?v=1.14.0"></script>
-<script src="app.js?v=1.14.0"></script>
-<script src="xover.js?v=1.14.0"></script>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="dsp.js?v=1.22.2"></script>
+<script src="app.js?v=1.22.2"></script>
+<script src="xover.js?v=1.22.2"></script>
 </body>
 </html>

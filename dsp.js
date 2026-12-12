@@ -1094,11 +1094,101 @@
       flatness: Math.sqrt(sd / (hi - lo + 1)), raw: ways.map(w => ({ re: w.re, im: w.im, shift: w.pk / w.fs - ways[0].pk / ways[0].fs })) };
   }
 
-  // ---------------- Perfil do processador dbx DriveRack PA2 (limites do manual) ----------------
-  const PA2 = { maxWays: 3, delayMax: 10, delayStep: 0.02, gainStep: 0.1, peqMax: 8, peqGain: 12, qMin: 0.1, qMax: 15.9, fs: 48000 };
+  // ---------------- Perfis de processadores (limites tirados dos manuais; fontes em cada perfil) ----------------
+  // Campos: maxWays (vias por canal), slopes (tipos de crossover que o app pode usar e o processador tem), peqMax (bandas PEQ por saída),
+  // roomPeqMax (bandas PEQ na entrada, para o EQ de sala; 0 = não tem), peqGain (±dB), peqGainStep, qMin/qMax/qStep (ou bwOct: true com
+  // bwMin/bwMax/bwStep em oitavas), shelf (true = shelving por Q), delayMax/delayStep (ms, por saída), gainStep (dB, saída), fs, bandNames.
+  // ASSUMIDO = valor que o manual não informa; o app usa um valor conservador e diz isso na tela.
+  const S6 = ['LR24', 'LR48', 'BW24', 'LR12', 'BW12', 'BW18'];
+  const PROCESSORS = {
+    pa2: { id: 'pa2', brand: 'dbx', name: 'dbx DriveRack PA2', maxWays: 3, slopes: S6, peqMax: 8, roomPeqMax: 8, roomPeqName: 'AUTOEQ PEQ',
+      peqGain: 12, peqGainStep: 0.1, qMin: 0.1, qMax: 15.9, qStep: 0.01, shelf: false, delayMax: 10, delayStep: 0.02, gainStep: 0.1, fs: 48000,
+      bandNames: { 2: ['LOW', 'HIGH'], 3: ['LOW', 'MID', 'HIGH'] }, sheet: 'pa2',
+      sources: ['https://www.manualsdir.com/manuals/288590/dbx-driverack-pa2.html'],
+      notes: 'PEQ de saída é estéreo (um por par LOW/MID/HIGH). Shelving do PA2 é por inclinação, por isso o app usa só bell. Passo do ganho do PEQ: ASSUMIDO 0,1 dB.' },
+    venu360: { id: 'venu360', brand: 'dbx', name: 'dbx DriveRack VENU360', maxWays: 4, slopes: S6, peqMax: 8, roomPeqMax: 14, roomPeqName: 'AutoEQ (AEQ), bandas 1–14',
+      peqGain: 20, peqGainStep: 0.1, qMin: 0.1, qMax: 16, qStep: 0.01, shelf: false, delayMax: 1000, delayStep: 0.01, gainStep: 0.1, fs: 48000,
+      bandNames: { 2: ['LOW', 'HIGH'], 3: ['LOW', 'MID', 'HIGH'] },
+      sources: ['https://www.allfordj.ru/upload/iblock/bc5/rukovodstvo_polzovatelya_dbx_driverack_venu360.pdf'],
+      notes: 'Estéreo até 3 vias; 4 vias só em modo mono. O app limita o Q a 16 (limite do PEQ de saída; a entrada aceita até 128). Passos de ganho, Q e delay: ASSUMIDOS (0,1 dB · 0,01 · 0,01 ms). Também funciona a 96 kHz.' },
+    dr260: { id: 'dr260', brand: 'dbx', name: 'dbx DriveRack 260', maxWays: 4, slopes: S6, peqMax: 4, roomPeqMax: 7, roomPeqName: 'PEQ pré-crossover, bandas 2–8 (bell)',
+      peqGain: 12, peqGainStep: 0.1, qMin: 0.2, qMax: 16, qStep: 0.01, shelf: false, delayMax: 1300, delayStep: 0.01, gainStep: 0.1, fs: 48000,
+      bandNames: { 2: ['LOW', 'HIGH'], 3: ['LOW', 'MID', 'HIGH'] },
+      sources: ['https://files.hdtvsupply.com/dbx-dbx260v-um.pdf'],
+      notes: 'Estéreo até 3 vias (saídas 1-2 agudo, 3-4 médio, 5-6 grave); 4 vias só em mono. O PEQ de entrada tem 9 bandas, mas a 1 e a 9 são shelving: o app usa as 7 bell. O delay precisa ser alocado aos módulos. Passos: ASSUMIDOS.' },
+    dcx2496: { id: 'dcx2496', brand: 'Behringer', name: 'Behringer Ultradrive Pro DCX2496', maxWays: 4, slopes: S6, peqMax: 4, roomPeqMax: 4, roomPeqName: 'EQ das entradas A/B',
+      peqGain: 15, peqGainStep: 0.1, qMin: 0.1, qMax: 10, qStep: 0.1, shelf: false, delayMax: 593.88, delayStep: 0.01, gainStep: 0.1, fs: 96000,
+      sources: ['https://www.adorama.com/col/productManuals/BEDCX2496.pdf'],
+      notes: 'Estéreo até 3 vias (LMHLMH, LLMMHH…); 4 vias só em mono. O número de EQs depende da capacidade livre do DSP (>FREE %): o app limita a 4 por saída por conta própria. Delay = SHORT (até 4000 mm = 11,64 ms) + LONG. Filtro com ganho 0 dB fica inativo. Passos: ASSUMIDOS.' },
+    deq2496: { id: 'deq2496', brand: 'Behringer', name: 'Behringer DEQ2496 (só EQ de sala)', roomOnly: true, maxWays: 1, slopes: [], peqMax: 10, roomPeqMax: 10, roomPeqName: 'PEQ (MODE PARAM)',
+      peqGain: 15, peqGainStep: 0.1, bwOct: true, bwMin: 0.1, bwMax: 10, bwStep: 0.01, shelf: false, delayMax: 300, delayStep: 0.01, gainStep: 0.1, fs: 48000,
+      sources: ['https://www.adorama.com/col/productManuals/BEDEQ2496.pdf'],
+      notes: 'Não tem crossover: serve só para o EQ de sala. A largura é em oitavas (BW(OCT) 1/10 a 10). A frequência anda em 1/60 de oitava no ajuste fino: use o valor mais próximo. As 10 bandas por lado são compartilhadas com o Feedback Destroyer. Passos de ganho e largura: ASSUMIDOS.' },
+    xp3060: { id: 'xp3060', brand: 'Xilica', name: 'Xilica XP-3060 (série XP)', maxWays: 4, slopes: S6, peqMax: 8, roomPeqMax: 8, roomPeqName: 'PEQ da entrada',
+      peqGain: 15, peqGainStep: 0.25, bwOct: true, bwMin: 0.02, bwMax: 3.61, bwStep: 0.01, shelf: false, delayMax: 624, delayStep: 0.01, gainStep: 0.25, fs: 96000, fStep: 1,
+      sources: ['https://im.static-thomann.de/pics//atg/atgdata/document/manual/257431_manual.pdf', 'https://www.la-bs.com/Objets/XP3060_me.pdf'],
+      notes: 'Cada saída tem HPF/LPF próprios (BW, LR e Bessel, 6 a 48 dB/oit). Largura do PEQ em oitavas (0,02–3,61, passo 0,01). O corte aceita até −30 dB; o app usa ±15. Delay: o manual diz 650 ms, mas a tabela dá 624 ms; o app usa 624.' },
+    sp2060: { id: 'sp2060', brand: 'Yamaha', name: 'Yamaha SP2060', maxWays: 4, slopes: S6, peqMax: 6, roomPeqMax: 8, roomPeqName: 'EQ da entrada A/B/SUM',
+      peqGain: 18, peqGainStep: 0.1, qMin: 0.1, qMax: 16, qStep: 0.1, shelf: false, delayMax: 500, delayStep: 0.01, gainStep: 0.1, fs: 96000,
+      sources: ['https://usa.yamaha.com/files/download/other_assets/8/334658/sp2060_en_om.pdf'],
+      notes: 'Até 3 vias em 2 canais; 4 vias em mono. O app limita o Q a 16 (limite da entrada; a saída aceita até 63). Shelving por inclinação: o app usa só PEQ. Passos: ASSUMIDOS.' },
+    dp448: { id: 'dp448', brand: 'XTA', name: 'XTA DP448', maxWays: 4, slopes: S6, peqMax: 9, roomPeqMax: 8, roomPeqName: 'PEQ da entrada',
+      peqGain: 15, peqGainStep: 0.1, qMin: 0.4, qMax: 128, qStep: 0.01, shelf: false, delayMax: 650, delayStep: 0.001, gainStep: 0.1, fs: 96000,
+      sources: ['https://web.archive.org/web/20240103071139id_/https://www.xta.co.uk/wp-content/uploads/2014/07/4%20Series%20Manual%20Version%201p10.pdf'],
+      notes: 'Modos 4×2 vias, 2×3 vias + 2 aux, 2×4 vias. Filtro de 48 dB/oit ocupa bandas de PEQ: com HPF e LPF de 48 dB sobram 5 bandas. Os 650 ms de delay são a soma de entrada e saída. Passo do Q: ASSUMIDO.' },
+    minidsp24hd: { id: 'minidsp24hd', brand: 'miniDSP', name: 'miniDSP 2x4 HD', maxWays: 4, slopes: S6, peqMax: 10, roomPeqMax: 10, roomPeqName: 'PEQ da entrada',
+      peqGain: 16, peqGainStep: 0.1, qMin: 0.1, qMax: 20, qStep: 0.01, shelf: true, delayMax: 80, delayStep: 0.02, gainStep: 0.1, fs: 96000,
+      sources: ['https://www.audiohobby.eu/img/cms/MiniDSP/2x4-HD-Kit/pdf_MiniDSP_2x4-HD-Kit_2.pdf'],
+      notes: '4 saídas: estéreo 2 vias ou mono até 4 vias. Faixa de Q: ASSUMIDA 0,1–20 (o manual não informa). Aceita também os biquads exportados pelo app (aba Exportar).' },
+    ne2424m: { id: 'ne2424m', brand: 'Ashly', name: 'Ashly Protea ne24.24M', maxWays: 4, slopes: S6, peqMax: 15, roomPeqMax: 15, roomPeqName: 'PEQ da entrada',
+      peqGain: 15, peqGainStep: 0.1, bwOct: true, bwMin: 0.016, bwMax: 4, bwStep: 0.01, shelf: false, delayMax: 682.5, delayStep: 0.02, gainStep: 0.1, fs: 48000, fStep: 1,
+      sources: ['https://ashly.com/wp-content/uploads/2026/08/ne24.24M_rev_9_4-26.pdf'],
+      notes: 'Modular, cada saída com HPF/LPF próprios. Largura do PEQ em oitavas (1/64 a 4). O corte aceita até −30 dB; o app usa ±15. Passo da largura: ASSUMIDO.' },
+    tarampspro26s: { id: 'tarampspro26s', brand: 'Taramps', name: 'Taramps Pro 2.6S', maxWays: 3, slopes: ['LR24', 'BW24', 'LR12', 'BW12', 'BW18'], peqMax: 3, roomPeqMax: 0,
+      peqGain: 12, peqGainStep: 0.1, qMin: 0.4, qMax: 10, qStep: 0.1, shelf: false, delayMax: 5.7, delayStep: 0.01, gainStep: 0.1, fs: 48000,
+      sources: ['https://www.taramps.com.br/wp-content/uploads/2020/01/MN_012467_R04_Pro-2.6S_SITE.pdf'],
+      notes: 'Fabricação brasileira, linha automotiva (12 V). Não tem PEQ na entrada: o EQ de sala vai no PEQ das saídas (3 bandas). Delay máximo de 5,7 ms (194 cm). Taxa de amostragem e passos: ASSUMIDOS.' },
+  };
+  const PA2 = PROCESSORS.pa2;
   const sig3 = f => +f.toPrecision(3);
   const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
-  const quantizePeq = (fl, L) => fl.map(f => ({ ...f, fc: clampTo(sig3(f.fc), 20, 20000), gain: Math.round(clampTo(f.gain, -L.peqGain, L.peqGain) * 10) / 10, q: Math.round(clampTo(f.q, L.qMin, L.qMax) * 100) / 100 }));
+  const q2bw = q => 2 / Math.LN2 * Math.asinh(1 / (2 * q)), bw2q = bw => 1 / (2 * Math.sinh(Math.LN2 / 2 * bw));
+  const roundTo = (v, st) => +(Math.round(v / st) * st).toFixed(6);
+  // arredonda para o que o processador aceita: frequência (3 dígitos ou o passo do perfil), ganho e Q (ou largura em oitavas)
+  const quantizePeq = (fl, L) => fl.map(f => {
+    const fc = clampTo(L.fStep ? roundTo(f.fc, L.fStep) : sig3(f.fc), 20, 20000), gain = roundTo(clampTo(f.gain, -L.peqGain, L.peqGain), L.peqGainStep || 0.1);
+    const q = L.bwOct ? bw2q(roundTo(clampTo(q2bw(f.q), L.bwMin, L.bwMax), L.bwStep)) : roundTo(clampTo(f.q, L.qMin, L.qMax), L.qStep || 0.01);
+    return { ...f, fc, gain, q };
+  });
+  // folha genérica de um processador (crossover)
+  const nmT = t => ({ LR12: 'Linkwitz-Riley 12 dB/oit', LR24: 'Linkwitz-Riley 24 dB/oit', LR48: 'Linkwitz-Riley 48 dB/oit', BW12: 'Butterworth 12 dB/oit', BW18: 'Butterworth 18 dB/oit', BW24: 'Butterworth 24 dB/oit' }[t] || t);
+  const peqLine = (f, i, P) => `  ${i + 1}. ${f.type === 'PK' ? 'PEQ (bell)' : f.type} · ${f.fc} Hz · ${f.gain > 0 ? '+' : ''}${f.gain.toFixed(1)} dB · ${P && P.bwOct ? `BW ${q2bw(f.q).toFixed(2)} oit (Q ${f.q.toFixed(2)})` : `Q ${f.q.toFixed(2)} (BW ${q2bw(f.q).toFixed(2)} oit)`}`;
+  function exportProcXover(res, P, meta) {
+    const B = (P.bandNames && P.bandNames[res.ways.length]) || res.ways.map((_, k) => `SAÍDA ${k + 1}`);
+    const T = [`${P.name} — folha de ajuste (AutoEQ Meter)`, meta, `${res.ways.length} vias`, ''];
+    res.ways.forEach((w, k) => {
+      T.push(`== ${B[k]} (${w.name}) ==`,
+        `  Passa-altas: ${w.hp ? `${w.hp.fc} Hz · ${nmT(w.hp.type)}` : 'desligado (ou o subsônico recomendado pelo fabricante da caixa)'}`,
+        `  Passa-baixas: ${w.lp ? `${w.lp.fc} Hz · ${nmT(w.lp.type)}` : 'desligado'}`,
+        `  Ganho da saída: ${w.gain.toFixed(1)} dB · Polaridade: ${w.pol < 0 ? 'INVERTIDA' : 'normal'}`,
+        `  Delay da saída: ${w.delayMs.toFixed(2)} ms (${(w.delayMs * 34.3).toFixed(1)} cm)`,
+        `  EQ paramétrico: ${w.peq.length ? '' : 'nenhum'}`, ...w.peq.map((f, i) => peqLine(f, i, P)), '');
+    });
+    res.pairs.forEach(p => T.push(`Corte ${B[p.a]}/${B[p.b]} em ${Math.round(p.fc)} Hz: diferença de fase prevista ${p.phaseDiff.toFixed(0)}°`));
+    T.push(`Planura prevista: ±${res.flatness.toFixed(1)} dB (RMS)`, '', `Valores já arredondados para o ${P.name}. Se o aparelho não tiver o valor exato, use o mais próximo e meça de novo.`);
+    if (P.notes) T.push('', 'Observações do perfil: ' + P.notes);
+    return T.join('\n') + '\n';
+  }
+  function exportProcRoom(filters, P, note) {
+    if (P.sheet === 'pa2') return exportPA2Room(filters, note);
+    const on = filters.filter(f => f.enabled !== false);
+    if (!P.shelf && on.some(f => f.type !== 'PK')) throw new Error(`o perfil do ${P.name} não define shelving por Q. Use só filtros PK.`);
+    const max = P.roomPeqMax || P.peqMax;
+    if (on.length > max) throw new Error(`o ${P.name} tem ${max} bandas ${P.roomPeqMax ? 'na entrada' : 'por saída'} e há ${on.length} filtros ativos. Recalcule com no máximo ${max}.`);
+    return [`${P.name} — EQ de sala (AutoEQ Meter)`, ...(note ? [note] : []),
+      P.roomPeqMax ? `Onde: ${P.roomPeqName || 'PEQ da entrada'} (antes do crossover)` : 'Onde: este aparelho não tem PEQ na entrada. Programe as MESMAS bandas no PEQ de cada saída que toca a faixa corrigida (ex.: só no grave, para correções abaixo do corte).',
+      '', ...quantizePeq(on, P).map((f, i) => peqLine(f, i, P)), '', `Valores já arredondados para o ${P.name}. Depois meça de novo para conferir.`].join('\n') + '\n';
+  }
   const pa2Bells = fl => fl.map((f, i) => `  BAND ${i + 1}: TYPE BELL · FREQUENCY ${f.fc} Hz · GAIN ${f.gain > 0 ? '+' : ''}${f.gain.toFixed(1)} dB · Q ${f.q.toFixed(2)}`);
   const pa2Bands = n => n === 2 ? ['LOW', 'HIGH'] : ['LOW', 'MID', 'HIGH'];
   const PA2_NOTE = 'Se o PA2 não tiver o valor exato, use o mais próximo. Depois meça de novo para conferir.';
@@ -1196,6 +1286,6 @@
 
   const api = { timeShift, compareFilterResponse, quantizePeq, fdwLength, arrivalIndex, onsetIndex, smoothCx, binsToGridCx, positionReport, fft, nextPow2, logGrid, GRID, PPO, logSweep, pinkNoise, deconvolve, windowIR, powerToGrid, irToResponse,
     smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, biquad, filterDb, eqDb, autoEQ, maxQ,
-    exportAPO, exportText, exportCamilla, exportBiquads, exportResponse, fdwResponse, xoSections, sectionsCx, deembed, designCrossover, cxDb, exportXoverText, exportXoverCamilla, PA2, exportPA2Xover, exportPA2Room, analyzeSweep, assess, findNulls, findReflections, roomModes, median };
+    exportAPO, exportText, exportCamilla, exportBiquads, exportResponse, fdwResponse, xoSections, sectionsCx, deembed, designCrossover, cxDb, exportXoverText, exportXoverCamilla, PA2, PROCESSORS, exportProcXover, exportProcRoom, q2bw, bw2q, exportPA2Xover, exportPA2Room, analyzeSweep, assess, findNulls, findReflections, roomModes, median };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DSP = api;
 })(typeof window !== 'undefined' ? window : globalThis);

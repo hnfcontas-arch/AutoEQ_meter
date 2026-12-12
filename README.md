@@ -1,6 +1,6 @@
 # AutoEQ Meter
 
-Medidor acústico no navegador (no estilo do Open Sound Meter) que calcula **EQ de sala** e **crossover de 2 a 4 vias** (cortes, ganhos, delays, polaridade e EQ por via). Tem perfil para o **dbx DriveRack PA2**.
+Medidor acústico no navegador (no estilo do Open Sound Meter) que calcula **EQ de sala** e **crossover de 2 a 4 vias** (cortes, ganhos, delays, polaridade e EQ por via). Tem perfis dos principais processadores (dbx, Behringer, Xilica, Yamaha, XTA, miniDSP, Ashly, Taramps), com os limites tirados dos manuais.
 
 **Usar online:** https://hnfcontas-arch.github.io/AutoEQ_meter/
 (Chrome, Edge ou Safari; o navegador pede permissão para o microfone.)

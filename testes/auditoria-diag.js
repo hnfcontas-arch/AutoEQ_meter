@@ -110,4 +110,23 @@ for (const [deg, exp] of [[60, 4.7712], [90, 3.0103], [120, 0]]) { const v = D.c
   const a = D.assess({ db, source: 'mic', q: { snr, repStd: rep, jitterMs: 0.01, peakIn: -12, reflections: [{ ms: 2, db: -6, m: 0.7, notch: 250 }] } }, c, G), k = a.components;
   const calc = Math.max(0, Math.min(100, Math.round(k.base - k.errPen - k.warnPen))), refl = a.criteria.find(x => /Reflex/.test(x.name));
   ok('L21 índice heurístico decomposto', calc === a.score && refl && refl.ok === false && a.criteria.every(x => 'value' in x && 'limit' in x), `${k.base.toFixed(0)} − ${k.errPen} − ${k.warnPen} = ${calc} (app ${a.score}); critérios: ${a.criteria.map(x => `${x.name} ${x.value === null ? '—' : typeof x.value === 'number' ? x.value.toFixed(2) : x.value} ${x.ok === null ? '(não medido)' : x.ok ? '✓' : '✖'}`).join('; ')}`); }
+{ // L22 perfis de processadores: cada um tem fonte, o arredondamento respeita os limites e as folhas saem
+  const fl = [{ type: 'PK', fc: 63.27, gain: -19.3, q: 25 }, { type: 'PK', fc: 1234.5, gain: 2.96, q: 0.05 }, { type: 'PK', fc: 250, gain: -4, q: 1.41 }];
+  const bad = [];
+  for (const P of Object.values(D.PROCESSORS)) {
+    if (!P.sources || !P.sources.length) bad.push(P.id + ': sem fonte');
+    for (const f of D.quantizePeq(fl, P)) {
+      if (Math.abs(f.gain) > P.peqGain + 1e-9) bad.push(`${P.id}: ganho ${f.gain}`);
+      const bw = D.q2bw(f.q);
+      if (P.bwOct ? (bw < P.bwMin - 1e-6 || bw > P.bwMax + 1e-6) : (f.q < P.qMin - 1e-9 || f.q > P.qMax + 1e-9)) bad.push(`${P.id}: Q ${f.q}`);
+    }
+    const room = (() => { try { return D.exportProcRoom(fl.slice(0, 2).map(f => ({ ...f, gain: Math.max(-P.peqGain, f.gain) })), P, ''); } catch (e) { return 'ERRO ' + e.message; } })();
+    if (/ERRO/.test(room)) bad.push(P.id + ': ' + room);
+    if (P.roomPeqMax === 0 && !/não tem PEQ na entrada/.test(room)) bad.push(P.id + ': folha de sala não avisa que vai na saída');
+  }
+  const pa2 = D.quantizePeq([{ type: 'PK', fc: 63.27, gain: -7.33, q: 7.861 }], D.PA2)[0];
+  const rt = D.bw2q(D.q2bw(4.3)), many = (() => { try { D.exportProcRoom(Array.from({ length: 11 }, (_, i) => ({ type: 'PK', fc: 50 + i * 30, gain: -2, q: 2 })), D.PROCESSORS.deq2496, ''); return false; } catch (e) { return true; } })();
+  ok('L22 perfis de processadores', !bad.length && pa2.fc === 63.3 && pa2.gain === -7.3 && pa2.q === 7.86 && Math.abs(rt - 4.3) < 1e-9 && many,
+    `${Object.keys(D.PROCESSORS).length} perfis · PA2 inalterado (63,3 Hz −7,3 dB Q 7,86) · Q↔oitavas ida e volta ok · DEQ2496 recusa 11 bandas${bad.length ? ' · FALHAS: ' + bad.join('; ') : ''}`);
+}
 console.log(`\n${pass} aprovados, ${fail} reprovados, ${lim} limitação(ões) dos dados`);

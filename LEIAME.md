@@ -8,6 +8,9 @@ Medidor acústico simples (no estilo do Open Sound Meter) que **já entrega os f
 - Na primeira vez, o navegador pede autorização para usar o microfone.
 - As medições ficam guardadas **no navegador de cada computador**. Para levar uma análise de um computador para outro, use **💾 Salvar** e **📂 Abrir**.
 
+### No Windows 10/11
+Gere o pacote com `python3 windows/empacotar.py` (sai em `dist/AutoEQ-Meter-Windows-<versão>.zip`). No Windows: desbloqueie o .zip (Propriedades), extraia e rode **Instalar.bat**. Ele instala para o usuário, sem administrador, e cria atalhos que ligam um servidor local (PowerShell, porta 8765, só este computador) e abrem o app numa janela do Edge. Detalhes em *LEIA-ME WINDOWS.txt* dentro do pacote.
+
 ## Projetos: salvar, abrir e começar de novo
 Os botões ficam no topo da tela, ao lado do nome do app:
 - **💾 Salvar** grava tudo num arquivo `.aeqm.json` com o nome que você escolher. No Chrome e no Edge, abre a janela "Salvar como"; nos outros navegadores, pede o nome e baixa o arquivo. O arquivo guarda:
@@ -22,6 +25,13 @@ Os botões ficam no topo da tela, ao lado do nome do app:
 O nome do projeto aberto aparece no topo e na aba do navegador. O arquivo de projeto fica no seu computador, não no GitHub.
 
 ## Tela
+- **Topo**: logo e nome do projeto à esquerda; no centro, o modo de trabalho (**Sala / EQ** ou **Vias / Crossover**); à direita, o estado, os botões Novo, Abrir e Salvar e o botão de tema (sol = mudar para o claro, lua = voltar ao escuro). A escolha do tema fica guardada neste navegador.
+- **Painel da direita, em passos numerados.** Cada passo mostra no título se está pendente (número), pronto (✓ verde) ou pede atenção (! âmbar), com um resumo de uma linha. Clique no título para abrir ou fechar; o app lembra o que ficou aberto.
+  - *Sala / EQ*: 1 Equipamento (placa, microfone, processador) · 2 Medir · 3 Analisar (medições, qualidade, critérios) · 4 Corrigir (curva-alvo, Auto-EQ) · 5 Exportar e conferir.
+  - *Vias / Crossover*: 1 Equipamento e sistema (inclui o questionário) · 2 Medir cada via · 3 Calcular, verificar e exportar · Apoio (medições, qualidade e alvo).
+- **Barra acima dos gráficos**: escolhe o que o gráfico de baixo mostra.
+- **Teclado**: Tab percorre tudo com destaque visível; o primeiro Tab oferece *Pular para os ajustes*.
+
 Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
 - **Em cima: magnitude** (medição, alvo, EQ e curva prevista).
 - **Embaixo: fase** (aba **Fase**, a padrão). Mostra a fase da medição ativa (mais forte) e das outras visíveis (mais fracas), suavizada pela mesma opção de suavização da tela. A referência de tempo é a chegada do impulso, para que a distância até o microfone não vire uma "espiral" de fase. Some onde a magnitude fica 40 dB abaixo do máximo, porque ali não há sinal para medir fase. Com filtros de EQ, a linha tracejada é a fase prevista, isto é, a medida mais a fase dos próprios filtros.
@@ -33,7 +43,7 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
 1. **Placa de áudio e gerador**: configure a placa (veja abaixo) e clique em *Ativar áudio*. Ajuste o *Nível de saída* para o pico de entrada ficar entre -20 e -6 dBFS.
 2. **Medição**:
    - *Sweep* (aba **Sweep**, botão **▶ Medir (sweep)**): varredura logarítmica de 15 Hz a 22 kHz, com média de N repetições. Gera a resposta ao impulso, aplica a janela (125/500 ms) e calcula a resposta em frequência. É o método do REW.
-   - *Ruído rosa (tempo real)*: escolha a aba **Ruído rosa** e use o botão **🔊 Ligar / ■ Desligar ruído rosa**. Com ele ligado, o gráfico de cima mostra a resposta em tempo real (selo vermelho *TEMPO REAL*, com atraso e coerência média; a curva fica mais apagada onde a coerência é baixa) e o de baixo mostra coerência ou RTA, como no OSM. O botão *Capturar* salva a curva atual como medição.
+   - *Ruído rosa (tempo real)*: escolha a aba **Ruído rosa** e use o botão **Ligar / Desligar ruído rosa**. Com ele ligado, o gráfico de cima mostra a resposta em tempo real (selo vermelho *TEMPO REAL*, com atraso e coerência média; a curva fica mais apagada onde a coerência é baixa) e o de baixo mostra coerência ou RTA, como no OSM. O botão *Capturar* salva a curva atual como medição.
    - *Checar níveis* (como o *Check levels* do REW): grava 1 s de silêncio e toca um sweep curto no mesmo nível e canal da medição. Mostra o pico (ideal entre -20 e -6 dBFS), o ruído de fundo e a relação sinal/ruído, avisa sobre saturação, microfone sem sinal ou som que não chega, e sugere quantos dB subir ou baixar. No modo Vias, o botão 🎚 de cada via faz a checagem com a faixa de sweep daquela via.
    - *Gráfico Impulso*: sobrepõe as medições visíveis no mesmo eixo de tempo. Cada uma tem uma linha no seu atraso (primeira chegada do som), com o valor e a diferença em ms e cm para a medição ativa. Clique no gráfico para alternar entre o zoom no pico e a janela inteira.
    - *Delay finder*: toca ruído rosa por cerca de 2 s e acha o atraso entre a referência e o microfone. No tempo real, alinha a curva na hora. O campo *Atraso (ms)* aceita um valor digitado (vazio = automático). Com referência interna, o valor inclui a latência da placa: compare caixas pela diferença entre os atrasos.
@@ -64,8 +74,20 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
 
 As escolhas ficam salvas. A escolha da placa de saída depende do navegador (funciona no Chrome); sem suporte, defina a saída em Ajustes do Sistema › Som. Ganho do microfone e phantom power (48 V) são ajustados na própria placa.
 
-## Passo a passo: UMC22 + dbx DriveRack PA2 + dbx RTA-M
-**Ligação:** RTA-M → entrada 1 da UMC22 (XLR, +48V ligado, Direct Monitor desligado) → USB → Mac. Saídas da UMC22 → entradas do PA2 → amplificadores. O microfone vai na UMC22, não na entrada RTA do PA2.
+## Processadores e microfone
+**Processador** (passo 1, Equipamento): escolha o modelo para o app limitar o cálculo ao que o aparelho aceita e gerar a folha de ajuste com os valores já arredondados. Perfis incluídos: dbx DriveRack PA2, VENU360 e 260; Behringer DCX2496 e DEQ2496 (este só faz EQ de sala); Xilica XP-3060; Yamaha SP2060; XTA DP448; miniDSP 2x4 HD; Ashly Protea ne24.24M; Taramps Pro 2.6S (nacional, linha 12 V).
+
+- Os limites (vias, bandas de PEQ por saída e na entrada, ganho, Q ou largura em oitavas, delay, taxa de amostragem) vêm dos manuais. O link do manual aparece abaixo da escolha.
+- Quando o manual não diz o passo de um ajuste (ex.: de quanto em quanto anda o Q), o perfil usa um valor conservador e escreve **ASSUMIDO** na observação.
+- Aparelhos que medem largura em oitavas (DEQ2496, Xilica, Ashly) recebem a largura na folha, com o Q entre parênteses.
+- Aparelho sem PEQ na entrada (Taramps): a folha do EQ de sala manda programar as mesmas bandas no PEQ das saídas que tocam aquela faixa.
+- Ficou de fora o Lake LM 26: o manual encontrado não informa o número de bandas de PEQ nem a faixa de ganho. Use *Outro / genérico*.
+- Nenhum perfil foi conferido em aparelho real. Depois de programar, meça de novo (passo 5, *Conferir o EQ no processador*, confere o EQ eletricamente).
+
+**Microfone** (passo 1, Equipamento): escolha o modelo. Para o **Superlux ECM999** e outros de XLR: entrada 1 da UMC22, **+48V ligado**, Direct Monitor desligado. O app não traz curva de calibração de nenhum modelo; carregue em *Calibração mic…* o arquivo do seu exemplar, se tiver.
+
+## Passo a passo: UMC22 + dbx DriveRack PA2 + microfone de medição (ECM999 ou RTA-M)
+**Ligação:** microfone → entrada 1 da UMC22 (XLR, +48V ligado, Direct Monitor desligado) → USB → Mac. Saídas da UMC22 → entradas do PA2 → amplificadores. O microfone vai na UMC22, não na entrada RTA do PA2.
 
 **No app:** Processador = *dbx DriveRack PA2*, 48 kHz, microfone na entrada 1, saída L + R, referência interna.
 
@@ -114,15 +136,15 @@ O cálculo **não avalia** outras posições da plateia, cobertura e diretividad
 
 Botão **Vias / Crossover** no topo. O app faz tudo: mede cada via, calcula e exporta.
 
-1. **V1 · Questionário**: ambiente (casa, carro, palco, estúdio), número de vias, composição (em 3 vias: *grave + médio + agudo* ou *sub + médio-grave + agudo*), lado, inclinações a testar, busca de delay, filtros de EQ por via. Para cada via: tipo (sub, grave, médio, agudo), faixa segura do falante, Fs e diâmetro (opcionais, apertam a faixa útil), início do sweep, **filtro de proteção que está ligado no DSP durante a medição** (o app desconta esse filtro) e saída de áudio (L+R se o DSP separa as vias, ou um canal da interface).
-2. **V2 · Medir cada via**, uma por vez, com o microfone **parado no mesmo lugar** (é isso que permite achar o delay e a fase):
+1. **Questionário** (passo 1): ambiente (casa, carro, palco, estúdio), número de vias, composição (em 3 vias: *grave + médio + agudo* ou *sub + médio-grave + agudo*), lado, inclinações a testar, busca de delay, filtros de EQ por via. Para cada via: tipo (sub, grave, médio, agudo), faixa segura do falante, Fs e diâmetro (opcionais, apertam a faixa útil), início do sweep, **filtro de proteção que está ligado no DSP durante a medição** (o app desconta esse filtro) e saída de áudio (L+R se o DSP separa as vias, ou um canal da interface).
+2. **Medir cada via** (passo 2), uma por vez, com o microfone **parado no mesmo lugar** (é isso que permite achar o delay e a fase):
    - DSP sem crossover, EQ ou delay; só a proteção informada.
    - **Proteja o tweeter**: passa-altas no DSP (ex.: 1,5 kHz 12 dB/oit) e sweep começando em ~1 kHz.
    - Toque só a via medida (mute nas outras); não mexa no volume nem nos ganhos do amplificador entre as vias.
    - Meça todas as vias em sequência, sem desligar o áudio (o app avisa se a sessão mudou, porque a latência pode mudar).
    - Também dá para usar uma medição já feita (lista "usar…"), desde que feita com sweep neste app.
    - **Picos do impulso (informativo)**: assim que duas vias são medidas, o app mostra em que momento fica o pico de cada uma. **Isso não é o delay a aplicar**: vias de faixas diferentes têm o pico em tempos diferentes mesmo alinhadas (os filtros atrasam mais os graves). O delay sai em Calcular.
-3. **V3 · Calcular**: o app testa frequências de corte, inclinações (LR24, LR48, BW24, LR12), delay e polaridade de cada par de vias, buscando a soma mais coerente (fases sobrepostas no corte), depois ajusta o ganho e um EQ paramétrico por via. Resultado no rodapé: passa-altas, passa-baixas, ganho, **delay (ms e cm)**, **polaridade** e EQ de cada via. Pode **fixar** um corte/inclinação e recalcular. A caixa **Atrasos a aplicar** diz quanto atrasar cada via, com o nome do menu do PA2 (ex.: *MID DELAY ON · LENGTH 0,10 ms*). O delay é o que deixa as fases das vias iguais em toda a faixa de sobreposição (1/3 a 3× o corte). Quando há duas soluções quase iguais (por exemplo, a meio ciclo de distância), o app escolhe a que iguala o atraso de grupo das vias no corte, e não a do pico do impulso. Se o modelo de um médio ou agudo não foi informado, o passa-altas dele aparece como **⚠ provisório**, e a folha exportada começa com um aviso: não programe um corte abaixo da proteção que já existe até confirmar o limite do fabricante. Clique no gráfico de baixo para alternar entre a fase e o **impulso das vias**, que mostra a chegada de cada uma (linha cheia) e onde ela fica depois do delay (tracejada).
+3. **Calcular** (passo 3): o app testa frequências de corte, inclinações (LR24, LR48, BW24, LR12), delay e polaridade de cada par de vias, buscando a soma mais coerente (fases sobrepostas no corte), depois ajusta o ganho e um EQ paramétrico por via. Resultado no rodapé: passa-altas, passa-baixas, ganho, **delay (ms e cm)**, **polaridade** e EQ de cada via. Pode **fixar** um corte/inclinação e recalcular. A caixa **Atrasos a aplicar** diz quanto atrasar cada via, com o nome do menu do PA2 (ex.: *MID DELAY ON · LENGTH 0,10 ms*). O delay é o que deixa as fases das vias iguais em toda a faixa de sobreposição (1/3 a 3× o corte). Quando há duas soluções quase iguais (por exemplo, a meio ciclo de distância), o app escolhe a que iguala o atraso de grupo das vias no corte, e não a do pico do impulso. Se o modelo de um médio ou agudo não foi informado, o passa-altas dele aparece como **⚠ provisório**, e a folha exportada começa com um aviso: não programe um corte abaixo da proteção que já existe até confirmar o limite do fabricante. Clique no gráfico de baixo para alternar entre a fase e o **impulso das vias**, que mostra a chegada de cada uma (linha cheia) e onde ela fica depois do delay (tracejada).
 4. **Verificar**: digite os valores no DSP, ligue todas as vias e clique em "medir sistema completo". O app compara a soma medida com a prevista e diz se o alinhamento foi aplicado (dica de teste: inverter a polaridade de uma via deve abrir um vale profundo no corte).
 5. **Exportar**: relatório .txt (para digitar em qualquer DSP) ou configuração CamillaDSP.
 

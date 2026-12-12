@@ -1,0 +1,41 @@
+AutoEQ Meter para Windows 10 e 11
+==================================
+
+Não precisa instalar Python, Node nem nada. Usa o Microsoft Edge e o PowerShell, que já vêm no Windows.
+
+ANTES DE EXTRAIR
+1. Clique com o botão direito no .zip > Propriedades > marque "Desbloquear" (se aparecer) > OK.
+   Isso evita os avisos de "arquivo baixado da internet".
+2. Clique com o botão direito > Extrair tudo. Não rode os arquivos de dentro do .zip.
+
+INSTALAR (recomendado)
+- Dois cliques em "Instalar.bat".
+- Instala só para o seu usuário, sem pedir administrador, em:
+  %LOCALAPPDATA%\Programs\AutoEQ Meter
+- Cria o atalho "AutoEQ Meter" na Área de Trabalho e no Menu Iniciar.
+- Se o Windows mostrar "O Windows protegeu o computador", clique em "Mais informações" > "Executar assim mesmo".
+- Para atualizar para uma versão nova, rode o Instalar.bat da versão nova. Suas medições continuam.
+
+USAR SEM INSTALAR
+- Dois cliques em "Abrir sem instalar.bat" (a pasta extraída precisa ficar onde está).
+
+COMO FUNCIONA
+- O atalho liga um pequeno servidor local, que só este computador acessa (http://127.0.0.1:8765), e abre o app numa janela do Edge.
+- O servidor é necessário porque o navegador só libera o microfone e a placa de áudio para páginas servidas assim.
+- Ele se encerra sozinho depois de 2 horas sem uso. Se a página não recarregar, abra pelo atalho de novo.
+- Na primeira medição, o Edge pergunta se pode usar o microfone: clique em Permitir.
+
+ONDE FICAM AS MEDIÇÕES
+- A sessão atual fica guardada no próprio Edge (neste usuário do Windows).
+- Para guardar de verdade ou levar para outro computador, use o botão 💾 Salvar (gera um arquivo .aeqm.json) e 📂 Abrir.
+
+PLACA DE ÁUDIO (Behringer UMC22)
+- No Windows, instale o driver da Behringer para a UMC22 se o som falhar ou picotar.
+- Em Configurações > Sistema > Som, deixe a UMC22 em 48 kHz (Propriedades do dispositivo), igual ao app.
+- Microfone (ECM999) na entrada 1 com +48V ligado e Direct Monitor desligado.
+
+DESINSTALAR
+- Menu Iniciar > AutoEQ Meter > "Desinstalar AutoEQ Meter".
+- Antes, salve os projetos que quiser guardar (💾 Salvar).
+
+O manual completo está em app\LEIAME.md (abre no Bloco de Notas).
