@@ -1,4 +1,4 @@
-# Auditoria técnica — AutoEQ Meter
+# Auditoria técnica — TargetTune
 
 Data: 11/12/2026. Escopo: código em `dsp.js`, `app.js`, `xover.js` e `index.html`.
 

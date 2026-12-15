@@ -1,15 +1,14 @@
-# AutoEQ Meter
+# TargetTune
 
 Medidor acústico simples (no estilo do Open Sound Meter) que **já entrega os filtros de EQ paramétrico** para levar a resposta até a curva-alvo (como a função EQ do REW).
 
 ## Como abrir
-- **Pela internet**: abra o endereço do GitHub Pages do repositório (veja o README.md). Funciona em qualquer computador com Chrome, Edge ou Safari. Como o endereço é https, o navegador libera o microfone e a placa de áudio.
-- **No computador, sem internet**: dê dois cliques em **Iniciar AutoEQ Meter.command** (macOS). Ele sobe um servidor local em `http://localhost:8765`, porque o navegador só libera o microfone em localhost ou https. No Windows ou no Linux, rode `python3 -m http.server 8765` na pasta do app e abra `http://localhost:8765`.
+- **No computador, sem internet**: dê dois cliques em **Iniciar TargetTune.command** (macOS). Ele sobe um servidor local em `http://localhost:8765`, porque o navegador só libera o microfone em localhost ou https. No Windows ou no Linux, rode `python3 -m http.server 8765` na pasta do app e abra `http://localhost:8765`.
 - Na primeira vez, o navegador pede autorização para usar o microfone.
 - As medições ficam guardadas **no navegador de cada computador**. Para levar uma análise de um computador para outro, use **💾 Salvar** e **📂 Abrir**.
 
 ### No Windows 10/11
-Gere o pacote com `python3 windows/empacotar.py` (sai em `dist/AutoEQ-Meter-Windows-<versão>.zip`). No Windows: desbloqueie o .zip (Propriedades), extraia e rode **Instalar.bat**. Ele instala para o usuário, sem administrador, e cria atalhos que ligam um servidor local (PowerShell, porta 8765, só este computador) e abrem o app numa janela do Edge. Detalhes em *LEIA-ME WINDOWS.txt* dentro do pacote.
+Gere o pacote com `python3 windows/empacotar.py` (sai em `dist/TargetTune-Windows-<versão>.zip`). No Windows: desbloqueie o .zip (Propriedades), extraia e rode **Instalar.bat**. Ele instala para o usuário, sem administrador, e cria atalhos que ligam um servidor local (PowerShell, porta 8765, só este computador) e abrem o app numa janela do Edge. Detalhes em *LEIA-ME WINDOWS.txt* dentro do pacote.
 
 ## Projetos: salvar, abrir e começar de novo
 Os botões ficam no topo da tela, ao lado do nome do app:
@@ -38,6 +37,12 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
   - Com o ruído rosa ligado, a fase aparece em **tempo real** (H = Sxy/Sxx, a partir do atraso do Delay finder) e fica mais apagada onde a coerência é baixa.
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
 - Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
+
+## Novidades da versão 1.28.0
+
+- **Novo nome**: o AutoEQ Meter agora se chama **TargetTune**. Os cálculos e as funções são os mesmos.
+- **Seus projetos continuam abrindo**: os arquivos seguem com o final `.aeqm.json`, e as medições guardadas no navegador aparecem normalmente.
+- **No Windows**, o instalador troca o programa antigo pelo novo, com a pasta e os atalhos.
 
 ## Correção da versão 1.27.1
 

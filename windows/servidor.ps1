@@ -1,4 +1,4 @@
-# AutoEQ Meter — servidor local para Windows (PowerShell 5.1 do Windows 10/11, sem instalar nada)
+# TargetTune — servidor local para Windows (PowerShell 5.1 do Windows 10/11, sem instalar nada)
 # Serve a pasta "app" em http://127.0.0.1:8765/ (só neste computador) e abre o app no Microsoft Edge.
 # O navegador só libera microfone e placa de áudio para páginas servidas assim (contexto seguro).
 # O servidor se encerra sozinho depois de 2 horas sem pedidos; abrir o atalho de novo o reinicia.
@@ -12,7 +12,7 @@ $ociosoMax = [TimeSpan]::FromHours(2)
 
 function Mensagem($texto) {
   Add-Type -AssemblyName System.Windows.Forms
-  [void][System.Windows.Forms.MessageBox]::Show($texto, 'AutoEQ Meter')
+  [void][System.Windows.Forms.MessageBox]::Show($texto, 'TargetTune')
 }
 
 function Abrir-App {
@@ -29,13 +29,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $raiz 'index.html'))) {
 # Já está rodando? Então só abre a janela.
 try {
   $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri ($url + 'index.html')
-  if ($r.Content -match 'AutoEQ Meter') { Abrir-App; exit 0 }
+  if ($r.Content -match '<title>TargetTune') { Abrir-App; exit 0 }
 } catch { }
 
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $porta)
 try { $listener.Start() }
 catch {
-  Mensagem "A porta $porta está ocupada por outro programa. Feche-o e abra o AutoEQ Meter de novo."
+  Mensagem "A porta $porta está ocupada por outro programa. Feche-o e abra o TargetTune de novo."
   exit 1
 }
 

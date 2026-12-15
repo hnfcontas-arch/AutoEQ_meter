@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#16181d">
 <meta name="color-scheme" content="dark light">
 <script>/* tema antes de desenhar, para não piscar */ try { if (localStorage.getItem('aeqm.theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
-<title>AutoEQ Meter</title>
+<title>TargetTune</title>
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -249,7 +249,7 @@
 </svg>
 <a class="skip" href="#passos">Pular para os ajustes</a>
 <header>
-  <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>AutoEQ Meter</h1><span id="projName" class="projname"></span>
+  <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><h1>TargetTune</h1><span id="projName" class="projname"></span>
     <button id="btnVu" class="vubtn" type="button" aria-expanded="false" aria-controls="vuPop" aria-label="Níveis do microfone e da referência" title="Níveis do microfone (M) e da referência (R). Clique para abrir o painel">
       <span class="vurow"><span>M</span><span class="leds" data-vu="mic"></span></span><span class="vurow"><span>R</span><span class="leds" data-vu="ref"></span></span>
     </button>
@@ -615,8 +615,8 @@
 </div>
 <input type="file" id="fileIn"accept=".txt,.csv,.frd,.cal" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="dsp.js?v=1.27.1"></script>
-<script src="app.js?v=1.27.1"></script>
-<script src="xover.js?v=1.27.1"></script>
+<script src="dsp.js?v=1.28.0"></script>
+<script src="app.js?v=1.28.0"></script>
+<script src="xover.js?v=1.28.0"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* AutoEQ Meter — núcleo DSP (independente de navegador; também roda em Node para testes).
+/* TargetTune — núcleo DSP (independente de navegador; também roda em Node para testes).
  * Implementação própria: FFT, sweep exponencial, deconvolução, suavização fracionária de oitava,
  * curva-alvo, biquads RBJ e otimizador de EQ paramétrico (alocação gulosa + Levenberg–Marquardt). */
 (function (root) {
@@ -1232,7 +1232,7 @@
   const peqLine = (f, i, P) => `  ${i + 1}. ${f.type === 'PK' ? 'PEQ (bell)' : f.type} · ${f.fc} Hz · ${f.gain > 0 ? '+' : ''}${f.gain.toFixed(1)} dB · ${P && P.bwOct ? `BW ${q2bw(f.q).toFixed(2)} oit (Q ${f.q.toFixed(2)})` : `Q ${f.q.toFixed(2)} (BW ${q2bw(f.q).toFixed(2)} oit)`}`;
   function exportProcXover(res, P, meta) {
     const B = (P.bandNames && P.bandNames[res.ways.length]) || res.ways.map((_, k) => `SAÍDA ${k + 1}`);
-    const T = [`${P.name} — folha de ajuste (AutoEQ Meter)`, meta, `${res.ways.length} vias`, ''];
+    const T = [`${P.name} — folha de ajuste (TargetTune)`, meta, `${res.ways.length} vias`, ''];
     res.ways.forEach((w, k) => {
       T.push(`== ${B[k]} (${w.name}) ==`,
         `  Passa-altas: ${w.hp ? `${w.hp.fc} Hz · ${nmT(w.hp.type)}` : 'desligado (ou o subsônico recomendado pelo fabricante da caixa)'}`,
@@ -1252,7 +1252,7 @@
     if (!P.shelf && on.some(f => f.type !== 'PK')) throw new Error(`o perfil do ${P.name} não define shelving por Q. Use só filtros PK.`);
     const max = P.roomPeqMax || P.peqMax;
     if (on.length > max) throw new Error(`o ${P.name} tem ${max} bandas ${P.roomPeqMax ? 'na entrada' : 'por saída'} e há ${on.length} filtros ativos. Recalcule com no máximo ${max}.`);
-    return [`${P.name} — EQ de sala (AutoEQ Meter)`, ...(note ? [note] : []),
+    return [`${P.name} — EQ de sala (TargetTune)`, ...(note ? [note] : []),
       P.roomPeqMax ? `Onde: ${P.roomPeqName || 'PEQ da entrada'} (antes do crossover)` : 'Onde: este aparelho não tem PEQ na entrada. Programe as MESMAS bandas no PEQ de cada saída que toca a faixa corrigida (ex.: só no grave, para correções abaixo do corte).',
       '', ...quantizePeq(on, P).map((f, i) => peqLine(f, i, P)), '', `Valores já arredondados para o ${P.name}. Depois meça de novo para conferir.`].join('\n') + '\n';
   }
@@ -1260,7 +1260,7 @@
   const pa2Bands = n => n === 2 ? ['LOW', 'HIGH'] : ['LOW', 'MID', 'HIGH'];
   const PA2_NOTE = 'Se o PA2 não tiver o valor exato, use o mais próximo. Depois meça de novo para conferir.';
   function exportPA2Xover(res, meta) {
-    const T = ['dbx DriveRack PA2 — folha de ajuste (AutoEQ Meter)', meta, `Configuração de saída: ${res.ways.length} vias`, ''], B = pa2Bands(res.ways.length);
+    const T = ['dbx DriveRack PA2 — folha de ajuste (TargetTune)', meta, `Configuração de saída: ${res.ways.length} vias`, ''], B = pa2Bands(res.ways.length);
     const t = f => f.type.replace(/(LR|BW)/, '$1 ');
     res.ways.forEach((w, k) => {
       T.push(`== ${B[k]} (${w.name}) ==`, ' XOVER', `  HP FREQUENCY: ${w.hp ? w.hp.fc + ' Hz · HP TYPE: ' + t(w.hp) : 'OUT (ou o subsônico recomendado pelo fabricante da caixa)'}`,
@@ -1276,12 +1276,12 @@
     if (on.some(f => f.type !== 'PK')) throw new Error('o PA2 define shelves por inclinação, não por Q. Use só filtros PK.');
     if (on.length > PA2.peqMax) throw new Error(`o PA2 tem ${PA2.peqMax} bandas e há ${on.length} filtros ativos. Recalcule com no máximo ${PA2.peqMax}.`);
     if (on.some(f => Math.abs(f.gain) > PA2.peqGain + 0.05)) throw new Error(`o PA2 aceita no máximo ±${PA2.peqGain} dB por banda. Recalcule com esse limite.`);
-    return ['dbx DriveRack PA2 — EQ de sala (AutoEQ Meter)', ...(note ? [note] : []), 'Menu: AUTOEQ PEQ (entrada, antes do crossover) · PEQ ON', '', ...pa2Bells(quantizePeq(on, PA2)), '', PA2_NOTE].join('\n') + '\n';
+    return ['dbx DriveRack PA2 — EQ de sala (TargetTune)', ...(note ? [note] : []), 'Menu: AUTOEQ PEQ (entrada, antes do crossover) · PEQ ON', '', ...pa2Bells(quantizePeq(on, PA2)), '', PA2_NOTE].join('\n') + '\n';
   }
 
   function exportXoverText(res, meta) {
     const nm = t => ({ LR12: 'Linkwitz-Riley 12 dB/oit', LR24: 'Linkwitz-Riley 24 dB/oit', LR48: 'Linkwitz-Riley 48 dB/oit', BW12: 'Butterworth 12 dB/oit', BW18: 'Butterworth 18 dB/oit', BW24: 'Butterworth 24 dB/oit' }[t] || t);
-    const L = ['AutoEQ Meter — ajuste de crossover', meta, ''];
+    const L = ['TargetTune — ajuste de crossover', meta, ''];
     res.ways.forEach(w => {
       L.push(`== ${w.name} ==`);
       L.push(`  Passa-altas (HPF): ${w.hp ? `${w.hp.fc.toFixed(0)} Hz, ${nm(w.hp.type)}` : '— (sem)'}`);
@@ -1301,7 +1301,7 @@
     const camT = (kind, t) => t.startsWith('LR') ? { type: kind === 'HP' ? 'LinkwitzRileyHighpass' : 'LinkwitzRileyLowpass', order: parseInt(t.slice(2), 10) / 6 }
       : { type: kind === 'HP' ? 'ButterworthHighpass' : 'ButterworthLowpass', order: parseInt(t.slice(2), 10) / 6 };
     const pt = { PK: 'Peaking', LS: 'Lowshelf', HS: 'Highshelf' };
-    const L = ['# AutoEQ Meter — crossover (um lado). Entrada: canal 0; via N sai no canal N.', 'mixers:', '  split:', `    channels: {in: 2, out: ${res.ways.length}}`, '    mapping:'];
+    const L = ['# TargetTune — crossover (um lado). Entrada: canal 0; via N sai no canal N.', 'mixers:', '  split:', `    channels: {in: 2, out: ${res.ways.length}}`, '    mapping:'];
     res.ways.forEach((_, k) => L.push(`      - dest: ${k}`, '        sources:', '          - {channel: 0, gain: 0, inverted: false}'));
     L.push('filters:'); const names = res.ways.map(() => []);
     res.ways.forEach((w, k) => {
@@ -1320,12 +1320,12 @@
   const fmt = (v, d) => v.toFixed(d);
   const apoType = { PK: 'PK', LS: 'LSC', HS: 'HSC' };
   function exportAPO(filters, preamp) {
-    const lines = [`# AutoEQ Meter — Equalizer APO / Peace`, `Preamp: ${fmt(preamp, 1)} dB`];
+    const lines = [`# TargetTune — Equalizer APO / Peace`, `Preamp: ${fmt(preamp, 1)} dB`];
     filters.forEach((f, i) => lines.push(`Filter ${i + 1}: ${f.enabled === false ? 'OFF' : 'ON'} ${apoType[f.type]} Fc ${fmt(f.fc, 1)} Hz Gain ${fmt(f.gain, 1)} dB Q ${fmt(f.q, 2)}`));
     return lines.join('\n') + '\n';
   }
   function exportText(filters, info) {
-    const L = ['AutoEQ Meter — parâmetros de equalização', info, '', 'Nº  Tipo  Freq (Hz)  Ganho (dB)    Q     BW (oct)'];
+    const L = ['TargetTune — parâmetros de equalização', info, '', 'Nº  Tipo  Freq (Hz)  Ganho (dB)    Q     BW (oct)'];
     filters.forEach((f, i) => {
       const bw = 2 / Math.LN2 * Math.asinh(1 / (2 * f.q));
       L.push(`${String(i + 1).padStart(2)}  ${f.type.padEnd(4)} ${fmt(f.fc, 1).padStart(9)}  ${fmt(f.gain, 1).padStart(9)}  ${fmt(f.q, 2).padStart(6)}  ${fmt(bw, 3).padStart(8)}`);
@@ -1346,7 +1346,7 @@
     return L.join('\n') + '\n';
   }
   function exportResponse(db, grid = GRID, note = '') {
-    const L = ['* AutoEQ Meter — Freq(Hz) SPL(dB)', ...note.split(/\r?\n/).filter(s => s.trim()).map(s => '* ' + s.trim())];
+    const L = ['* TargetTune — Freq(Hz) SPL(dB)', ...note.split(/\r?\n/).filter(s => s.trim()).map(s => '* ' + s.trim())];
     for (let i = 0; i < grid.length; i += 2) L.push(`${grid[i].toFixed(3)} ${db[i].toFixed(3)}`);
     return L.join('\n') + '\n';
   }

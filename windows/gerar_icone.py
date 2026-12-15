@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera os ícones do AutoEQ Meter a partir do logo (o mesmo desenho do favicon e do cabeçalho).
+"""Gera os ícones do TargetTune a partir do logo (o mesmo desenho do favicon e do cabeçalho).
 Saída: icons/icon.svg, icons/icon-192.png, icons/icon-512.png e windows/autoeq.ico (16 a 256 px).
 Python puro (sem Pillow/numpy): o desenho é só um quadrado arredondado e uma curva grossa.
 Uso: python3 windows/gerar_icone.py  (na pasta do projeto)"""

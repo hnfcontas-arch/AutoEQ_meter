@@ -1,4 +1,4 @@
-/* AutoEQ Meter — assistente de crossover multi-vias (questionário → medição por via → cortes, ganhos, delays, polaridade e EQ) */
+/* TargetTune — assistente de crossover multi-vias (questionário → medição por via → cortes, ganhos, delays, polaridade e EQ) */
 (() => {
   'use strict';
   const A = window.AEQ, D = A.D, G = A.G, $ = A.$;

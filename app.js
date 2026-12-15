@@ -1,4 +1,4 @@
-/* AutoEQ Meter — interface, captura de áudio e gráficos */
+/* TargetTune — interface, captura de áudio e gráficos */
 (() => {
   'use strict';
   const D = window.DSP, G = D.GRID, $ = id => document.getElementById(id);
@@ -1686,7 +1686,7 @@
   // ---------------- Projeto: salvar / abrir / novo ----------------
   // Arquivo .json com TUDO: ajustes, medições (com impulso e fase), calibração, alvo, filtros e o crossover calculado.
   // Vetores numéricos são gravados em binário base64 (exato para Float64; o impulso vai em Float32 para o arquivo não ficar enorme).
-  const PROJ_FORMAT = 'AutoEQ Meter project';
+  const PROJ_FORMAT = 'AutoEQ Meter project'; // identificador interno: fica com o nome antigo para os projetos abrirem em qualquer versão
   const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = str => { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
   const TYPED = { f64: Float64Array, f32: Float32Array, u8: Uint8Array };
@@ -1703,7 +1703,7 @@
       xover: window.XO ? window.XO.getState() : null };
   }
   function applyProject(p) {
-    if (!p || p.format !== PROJ_FORMAT) throw new Error('não é um arquivo de projeto do AutoEQ Meter');
+    if (!p || p.format !== PROJ_FORMAT) throw new Error('não é um arquivo de projeto do TargetTune');
     if (st.live) stopLive?.();
     for (const [k, v] of Object.entries(p.settings || {})) { const e = $(k); if (!e) continue; if (e.type === 'checkbox') e.checked = v; else e.value = v; }
     const d = p.data || {};
@@ -1716,13 +1716,13 @@
     if (window.XO) window.XO.restore(p.xover);
     renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); save(); setMode(p.mode === 'xover' ? 'xover' : 'room');
   }
-  function showProjectName() { $('projName').textContent = st.projectName ? '· ' + st.projectName : ''; document.title = (st.projectName ? st.projectName + ' — ' : '') + 'AutoEQ Meter'; }
+  function showProjectName() { $('projName').textContent = st.projectName ? '· ' + st.projectName : ''; document.title = (st.projectName ? st.projectName + ' — ' : '') + 'TargetTune'; }
   async function saveProject() {
     if (!st.meas.length && !st.filters.length) { toast('Não há medições nem cálculos para salvar.'); return; }
     const def = st.projectName || `AutoEQ ${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}`;
     let name, handle = null;
     if (window.showSaveFilePicker) { // Chrome/Edge: janela "Salvar como" (escolhe nome e pasta)
-      try { handle = await window.showSaveFilePicker({ suggestedName: safeName(def) + '.aeqm.json', types: [{ description: 'Projeto AutoEQ Meter', accept: { 'application/json': ['.json'] } }] }); }
+      try { handle = await window.showSaveFilePicker({ suggestedName: safeName(def) + '.aeqm.json', types: [{ description: 'Projeto TargetTune', accept: { 'application/json': ['.json'] } }] }); }
       catch (e) { if (e.name === 'AbortError') return; handle = null; }
       if (handle) name = safeName(handle.name);
     }

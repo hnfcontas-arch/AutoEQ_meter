@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Abre o AutoEQ Meter no navegador padrão (servidor local; o microfone exige http://localhost)
+# Abre o TargetTune no navegador padrão (servidor local; o microfone exige http://localhost)
 cd "$(dirname "$0")"
 PORT=8765
 (sleep 1; open "http://localhost:$PORT/") &

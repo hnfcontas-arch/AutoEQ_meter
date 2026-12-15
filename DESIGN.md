@@ -1,7 +1,7 @@
-# Especificação de design: AutoEQ Meter com cara de ferramenta profissional
+# Especificação de design: TargetTune com cara de ferramenta profissional
 
 ## Visão geral
-O AutoEQ Meter é usado na hora de alinhar um sistema de som: com o técnico em pé ao lado do rack, quase sempre num notebook, às vezes no escuro e com pressa. O app já calcula bem. O que o faz parecer amador é a apresentação:
+O TargetTune é usado na hora de alinhar um sistema de som: com o técnico em pé ao lado do rack, quase sempre num notebook, às vezes no escuro e com pressa. O app já calcula bem. O que o faz parecer amador é a apresentação:
 - ícones de emoji nos botões;
 - abas de naturezas diferentes misturadas na mesma linha;
 - seções numeradas fora de ordem;
@@ -35,7 +35,7 @@ Grade de 4 áreas, mantendo a estrutura atual:
 
 ```
 ┌──────────────────────────────── barra do app (48) ───────────────────────────────┐
-│ [logo] AutoEQ Meter · nome do projeto   [ Sala / EQ | Vias / Crossover ]   ● estado  [Novo][Abrir][Salvar] │
+│ [logo] TargetTune · nome do projeto   [ Sala / EQ | Vias / Crossover ]   ● estado  [Novo][Abrir][Salvar] │
 ├───────────────────────────────────────────────────────────┬──────────────────────┤
 │ barra de vistas (36): Magnitude+Fase | Impulso | RTA | ... │                      │
 ├───────────────────────────────────────────────────────────┤  painel de passos    │

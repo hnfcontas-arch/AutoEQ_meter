@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monta dist/AutoEQ-Meter-Windows.zip a partir dos arquivos do app e desta pasta.
+"""Monta dist/TargetTune-Windows.zip a partir dos arquivos do app e desta pasta.
 Uso: python3 windows/empacotar.py  (na pasta do projeto)"""
 import os, zipfile, pathlib, re
 raiz = pathlib.Path(__file__).resolve().parent.parent
@@ -7,8 +7,8 @@ win = raiz / 'windows'
 html = (raiz / 'index.html').read_text(encoding='utf-8')
 versao = (re.search(r'\?v=([\d.]+)', html) or [None, 'dev'])[1]
 dist = raiz / 'dist'; dist.mkdir(exist_ok=True)
-saida = dist / f'AutoEQ-Meter-Windows-{versao}.zip'
-pasta = 'AutoEQ Meter'
+saida = dist / f'TargetTune-Windows-{versao}.zip'
+pasta = 'TargetTune'
 BOM = b'\xef\xbb\xbf'  # o PowerShell 5.1 e o Bloco de Notas precisam do BOM para ler acentos em UTF-8
 def com_bom(p): d = p.read_bytes(); return d if d.startswith(BOM) else BOM + d
 def crlf(d): return d.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
