@@ -3,9 +3,13 @@
 Medidor acústico simples (no estilo do Open Sound Meter) que **já entrega os filtros de EQ paramétrico** para levar a resposta até a curva-alvo (como a função EQ do REW).
 
 ## Como abrir
+- **Instalado** (pacotes em https://github.com/hnfcontas-arch/TargetTune/releases): abra pelo atalho ou pelo ícone do TargetTune. Os itens abaixo são para quem usa o código-fonte.
 - **No computador, sem internet**: dê dois cliques em **Iniciar TargetTune.command** (macOS). Ele sobe um servidor local em `http://localhost:8765`, porque o navegador só libera o microfone em localhost ou https. No Windows ou no Linux, rode `python3 -m http.server 8765` na pasta do app e abra `http://localhost:8765`.
 - Na primeira vez, o navegador pede autorização para usar o microfone.
 - As medições ficam guardadas **no navegador de cada computador**. Para levar uma análise de um computador para outro, use **💾 Salvar** e **📂 Abrir**.
+
+### No Mac (aplicativo)
+Gere o pacote com `./mac/empacotar.sh` (sai em `dist/TargetTune-Mac-<versão>.dmg`; precisa das Command Line Tools da Apple). Abra o .dmg e arraste o TargetTune para Aplicativos. O app tem o servidor embutido (porta 8765, só este computador), dispensa o Python e fica no Dock enquanto você usa a página no navegador. Detalhes, inclusive a liberação na primeira abertura, em *LEIA-ME MAC.txt* dentro do pacote.
 
 ### No Windows 10/11
 Gere o pacote com `python3 windows/empacotar.py` (sai em `dist/TargetTune-Windows-<versão>.zip`). No Windows: desbloqueie o .zip (Propriedades), extraia e rode **Instalar.bat**. Ele instala para o usuário, sem administrador, e cria atalhos que ligam um servidor local (PowerShell, porta 8765, só este computador) e abrem o app numa janela do Edge. Detalhes em *LEIA-ME WINDOWS.txt* dentro do pacote.

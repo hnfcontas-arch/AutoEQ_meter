@@ -1,0 +1,32 @@
+TargetTune para macOS 13 ou mais novo (Apple Silicon e Intel)
+=============================================================
+
+Não precisa instalar Python nem nada. Usa o navegador padrão (Chrome, Edge ou Safari).
+
+INSTALAR
+1. Abra o arquivo .dmg e arraste o TargetTune para a pasta Aplicativos.
+2. Abra o TargetTune pela pasta Aplicativos.
+3. Na primeira vez, o macOS bloqueia, porque o app não é assinado com uma conta paga da Apple:
+   - clique em OK (ou Concluído) no aviso;
+   - abra Ajustes do Sistema > Privacidade e Segurança;
+   - desça até a mensagem sobre o TargetTune e clique em "Abrir Mesmo Assim";
+   - confirme com a senha do Mac ou o Touch ID.
+   Isso é só na primeira vez. Faça isso apenas se baixou da página oficial:
+   https://github.com/hnfcontas-arch/TargetTune/releases
+4. O app oferece criar um atalho na Mesa.
+
+COMO FUNCIONA
+- O app liga um pequeno servidor local, que só este computador acessa (http://localhost:8765), e abre a página no navegador.
+- Deixe o TargetTune aberto no Dock enquanto usa. Encerrar (Cmd+Q) desliga o servidor.
+- Se fechar a página, clique no ícone do Dock para abrir de novo.
+- Na primeira medição, o navegador pergunta se pode usar o microfone: clique em Permitir.
+
+ATUALIZAR
+- Encerre o TargetTune e arraste a versão nova para Aplicativos, substituindo a antiga. As medições continuam.
+
+ONDE FICAM AS MEDIÇÕES
+- A sessão atual fica guardada no navegador usado.
+- Para guardar de verdade ou levar para outro computador, use Salvar (gera um arquivo .aeqm.json) e Abrir.
+
+DESINSTALAR
+- Salve os projetos que quiser guardar, encerre o app e jogue o TargetTune (Aplicativos) e o atalho da Mesa no Lixo.
