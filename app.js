@@ -461,7 +461,7 @@
       const items = [];
       const line = (v, col) => { ctx.save(); ctx.strokeStyle = col; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(w - PAD.r, Y(v)); ctx.stroke(); ctx.restore(); };
       if (q.snr) { line(c.minSnr, '#4cc38a88'); curve(ctx, X, Y, Array.from(q.snr, cl), '#4cc38a', 1.5); items.push(['SNR (dB)', '#4cc38a']); }
-      if (q.thdR) { line(-20 * Math.log10(c.maxThd / 100), '#f5a52488'); curve(ctx, X, Y, Array.from(q.thdR, cl), '#f5a524', 1.5); items.push(['Distorção: dB abaixo da fundamental (20 dB = 10%)', '#f5a524']); }
+      if (q.thdR) { line(-20 * Math.log10(c.maxThd / 100), '#f5a52488'); curve(ctx, X, Y, Array.from(q.thdR, cl), '#f5a524', 1.5, null, 20, D.harmLimit(m.band ? m.band[1] : 22000) / 2); items.push(['Distorção: dB abaixo da fundamental (20 dB = 10%)', '#f5a524']); }
       if (q.repStd) { curve(ctx, X, Y, Array.from(q.repStd, v => cl(v * 10)), '#a78bfa', 1.3); items.push(['Dif. entre repetições ×10 dB', '#a78bfa']); }
       if (m.spatialStd) { curve(ctx, X, Y, Array.from(m.spatialStd, v => cl(v * 10)), '#f472b6', 1.3); items.push(['Desvio entre posições ×10 dB', '#f472b6']); }
       if (m.coh) { curve(ctx, X, Y, Array.from(m.coh, v => cl(v * 100)), '#2dd4bf', 1.3); items.push(['Coerência ×100', '#2dd4bf']); }

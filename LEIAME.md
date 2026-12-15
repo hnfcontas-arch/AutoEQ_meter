@@ -39,6 +39,10 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
 - Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
 
+## Correção da versão 1.27.1
+
+- **Não reforçar cancelamentos**: a proteção agora vale para a soma dos filtros, não só para o ponto onde cada filtro nasce. Antes, um filtro ao lado do vale, ou entre dois vales próximos, podia crescer e encher o cancelamento. O reforço dentro do vale fica em torno de 1 dB acima do que a região em volta pede.
+- **Alerta de distorção perto de 10 kHz**: era falso. Os harmônicos só podem ser medidos até perto do fim do sweep (22 kHz), e o app contava os que caíam além disso. Agora a distorção é avaliada até cerca de 9,8 kHz; acima disso ela não é medida. A correção do índice de qualidade e do gráfico vale também para medições já salvas.
 ## Novidades da versão 1.27.0
 
 ### Nível do alvo calculado pela medição (passo 4, Corrigir)

@@ -445,13 +445,26 @@
       } else { f.gain = Math.min(Math.max(f.gain, -s.shelfMax), s.shelfMax); f.q = Math.min(Math.max(f.q, 0.5), 1.0); }
     };
 
-    // Vetor de resíduos completo (ajuste + penalidade de reforço global)
+    // Teto de reforço dentro dos cancelamentos: 1 dB além do que a região em volta pede (±1/2 oitava, sem contar os próprios vales).
+    // Vale para a soma dos filtros, então nem um filtro vizinho nem o otimizador conseguem encher o vale.
+    const nullCap = [];
+    if (s.noBoost) {
+      const h = Math.round(PPO / 2);
+      for (let i = iLo; i <= iHi; i++) {
+        if (!s.noBoost[i]) continue;
+        let d = 0, n = 0; for (let k = Math.max(iLo, i - h); k <= Math.min(iHi, i + h); k++) if (!s.noBoost[k]) { d += target[k] - base[k]; n++; }
+        nullCap.push([i, 1 + Math.max(0, n ? d / n : 0)]);
+      }
+    }
+
+    // Vetor de resíduos completo (ajuste + penalidades de reforço global e nos cancelamentos)
     function residualVec(respArr) {
       const tot = new Float64Array(grid.length);
       for (const r of respArr) for (let i = 0; i < tot.length; i++) tot[i] += r[i];
       const r1 = resid(tot), pen = [];
       const w = 12;
       for (let i = 0; i < grid.length; i += 4) { const ex = tot[i] - s.overallBoost; pen.push(ex > 0 ? w * ex : 0); }
+      for (const [i, cap] of nullCap) { const ex = tot[i] - cap; pen.push(ex > 0 ? w * ex : 0); }
       const out = new Float64Array(r1.length + pen.length); out.set(r1); out.set(pen, r1.length);
       return out;
     }
@@ -646,6 +659,10 @@
     return out.sort((a, b) => b.db - a.db).slice(0, 4).sort((a, b) => a.ms - b.ms);
   }
 
+  // Harmônicos só são medidos até perto do fim do sweep: dali em diante não há referência e a divisão os infla (dava "89%" em 10 kHz).
+  // A folga de 1/6 de oitava é a metade da suavização usada neles.
+  const harmLimit = f2 => f2 / Math.pow(2, 1 / 6);
+
   /* Análise completa de um sweep.
    * p = {ir (média, circular), irs (por repetição), pks (pico de cada repetição), pk, fs, T, f1, f2, winL, winR, peakIn} */
   function analyzeSweep(p, grid = GRID) {
@@ -660,13 +677,14 @@
     const L = p.T / Math.log(p.f2 / p.f1), pre = Math.round(fs * 0.002);
     const gap2 = L * Math.log(1.5) * fs, hw = Math.round(Math.min(gap2 * 0.45, fs * 0.1));
     const H1 = smooth(irToResponse(segment(ir, pk - pre, pre + hw, 0.15), fs, grid), 3, grid);
-    const harm = new Float64Array(grid.length);
+    const harm = new Float64Array(grid.length), hMax = harmLimit(p.f2);
     for (let k = 2; k <= 5; k++) {
       const gap = L * Math.log((k + 1) / k) * fs, len = pre + Math.round(Math.min(gap * 0.45, hw));
       const Hk = smooth(irToResponse(segment(ir, pk - Math.round(L * Math.log(k) * fs) - pre, len, 0.15), fs, grid), 3, grid);
       const Nk = smooth(irToResponse(segment(ir, pk + Math.round(0.9 * fs), len, 0.15), fs, grid), 3, grid); // ruído na mesma janela
       const sh = Math.round(Math.log2(k) * PPO);
       for (let i = 0; i + sh < grid.length; i++) { // só conta o que está acima do ruído (margem de 3 dB)
+        if (grid[i + sh] > hMax) break;
         const h = Math.pow(10, Hk[i + sh] / 10) - 2 * Math.pow(10, Nk[i + sh] / 10);
         if (h > 0) harm[i] += h / Math.pow(10, H1[i] / 10);
       }
@@ -734,9 +752,9 @@
       else if (bands.length) add('warn', 'snr', 'SNR baixa em parte da faixa', `Abaixo de ${c.minSnr} dB em ${bands.join(', ')}. Esses trechos terão peso reduzido no EQ.`);
     }
     if (q.thdR) {
-      const hi = new Uint8Array(grid.length);
+      const hi = new Uint8Array(grid.length), hMax = harmLimit(m.band ? m.band[1] : 22000); // vale também para medições salvas antes da 1.27.1
       for (let i = 0; i < grid.length; i++) {
-        if (grid[i] < 20) continue;
+        if (grid[i] < 20 || grid[i] * 2 > hMax) continue;
         const reliable = !q.snr || q.snr[i] > c.minSnr; // distorção só conta onde está acima do ruído
         if (reliable && q.thdR[i] < thrR) { hi[i] = 1; w[i] *= 0.3 + 0.7 * ramp(q.thdR[i], thrR - 10, thrR); }
       }
@@ -1592,7 +1610,7 @@
   }
 
   const api = { parseSmaart, smaartToGrid, compareTraces, cohAlert, weightDb, splMeter, toneCheck, MULTI_WIN,tfPlan, tfReset, tfAdd, tfRead, bandPower, bandCenters, groupDelay, unwrapPhase, octaveIR, envelopeIR, peakDb, schroederDb, stiFromIR, averageTraces, timeShift, compareFilterResponse, quantizePeq, fdwLength, arrivalIndex, onsetIndex, smoothCx, binsToGridCx, positionReport, fft, nextPow2, logGrid, GRID, PPO, logSweep, pinkNoise, deconvolve, windowIR, powerToGrid, irToResponse,
-    smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, fitTarget, biquad, filterDb, eqDb, autoEQ, maxQ,
+    smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, harmLimit, fitTarget, biquad, filterDb, eqDb, autoEQ, maxQ,
     exportAPO, exportText, exportCamilla, exportBiquads, exportResponse, fdwResponse, xoSections, sectionsCx, deembed, designCrossover, cxDb, exportXoverText, exportXoverCamilla, PA2, PROCESSORS, exportProcXover, exportProcRoom, q2bw, bw2q, exportPA2Xover, exportPA2Room, analyzeSweep, assess, findNulls, findReflections, roomModes, median };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DSP = api;
 })(typeof window !== 'undefined' ? window : globalThis);
