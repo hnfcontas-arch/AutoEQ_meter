@@ -39,6 +39,19 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
 - Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
 
+## Novidades da versão 1.27.0
+
+### Nível do alvo calculado pela medição (passo 4, Corrigir)
+O botão **Calcular nível do alvo pela medição** sobe ou desce a curva-alvo até encaixar na medição ativa. Assim o Auto-EQ não gasta filtros com diferença de volume. **O formato não muda**: tipo, cortes, curva de sala e house curve ficam como você definiu.
+
+- O cálculo usa o corpo da resposta dentro da faixa do alvo e dá pouco peso a picos de modos e a cancelamentos. A opção *auto*, ao lado do nível, é mais simples: faz a média da faixa do Auto-EQ. Ao usar o botão, ela é desligada.
+- Marque **Calcular antes dos filtros** para o nível ser refeito toda vez que você usar *Casar resposta com o alvo*.
+- **Desfazer cálculo do alvo** volta aos valores anteriores.
+
+Escolha antes o **Tipo** certo (faixa completa ou subwoofer). O app recusa medições de uma via só ou com pouca faixa confiável. De preferência, use a média de várias posições.
+
+**Opcional: Calcular também cortes e agudos** (vem desligado). Muda também os campos de corte natural da caixa, nos graves e nos agudos, e a queda dos agudos, de 0 a 1,5 dB por oitava. O reforço de graves nunca é calculado: numa medição ele se confunde com os modos da sala, e é questão de gosto. Com house curve carregada ou curva de sala desligada, a queda também não é calculada.
+
 ## Correção da versão 1.26.1
 O índice de qualidade só olhava a coerência dentro da faixa do Auto-EQ. Uma curva do tempo real podia receber 100/100 com os agudos ruins. Agora a coerência baixa fora dessa faixa também gera alerta e tira pontos. Medições já feitas são reavaliadas ao abrir.
 

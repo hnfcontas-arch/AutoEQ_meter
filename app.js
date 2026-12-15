@@ -56,7 +56,7 @@
     'lfCut', 'lfSlope', 'hfCut', 'hfSlope', 'roomCurve', 'lfRise', 'lfRiseS', 'lfRiseE', 'hfFall', 'hfFallS', 'fLo', 'fHi', 'maxF', 'maxBoost',
     'overallBoost', 'maxCut', 'flat', 'smEq', 'eqFs', 'narrow', 'varyQ', 'allowLS', 'allowHS', 'cross',
     'cSnr', 'cThd', 'cRep', 'cCoh', 'cPos', 'cRefl', 'cRt', 'rL', 'rW', 'rH', 'useW', 'noNull',
-    'magAvg', 'cohBlank', 'liveSrc', 'avgType', 'tTol', 'phView', 'irView', 'irBand', 'irSch', 'rtaBand', 'rtaPeak', 'cmpNorm', 'keysOn', 'ovNames', 'ovLevel', 'cohAlertOn', 'smSq', 'smLvl', 'refGate', 'splW', 'splT', 'splRef'];
+    'magAvg', 'cohBlank', 'liveSrc', 'avgType', 'tTol', 'phView', 'irView', 'irBand', 'irSch', 'rtaBand', 'rtaPeak', 'cmpNorm', 'keysOn', 'ovNames', 'ovLevel', 'cohAlertOn', 'smSq', 'smLvl', 'refGate', 'tFit', 'tFitAll', 'splW', 'splT', 'splRef'];
   const val = id => { const e = $(id); return e.type === 'checkbox' ? e.checked : e.value; };
   const num = id => parseFloat($(id).value) || 0;
   function save() {
@@ -169,6 +169,31 @@
     }
     const lvl = num('tLevel');
     return shape.map(v => v + lvl);
+  }
+
+  // Alvo calculado pela medição: preenche os campos da curva-alvo (o usuário vê e pode mudar ou desfazer)
+  const FIT_IDS = ['tLevel', 'tAuto', 'lfCut', 'lfSlope', 'hfCut', 'hfSlope', 'hfFall'], FIT_WHY = {
+    sub: 'a medição só tem graves. Se for um subwoofer, mude o Tipo para Subwoofer.', via: 'a medição não cobre a faixa completa. Isto vale para o sistema inteiro, não para uma via.',
+    curta: 'sobra pouca faixa útil.', confianca: 'a medição tem pouca faixa confiável. Veja o índice de qualidade e meça de novo.', vazia: 'a medição não tem dados.' };
+  function applyFit(m) { // devolve true se calculou
+    const box = $('fitInfo'), say = t => { box.textContent = t; return false; };
+    if (!m) return say('Selecione ou faça uma medição primeiro.');
+    if (m.xoRange) return say('Nível não calculado: ' + FIT_WHY.via);
+    const all = val('tFitAll'), r = D.fitTarget(measDb(m), { type: val('tType'), levelOnly: !all, room: val('roomCurve'), opts: targetOpts(), weight: quality(m).weight }, G);
+    if (!r.ok) return say('Nível não calculado: ' + FIT_WHY[r.why]);
+    st.fitOld ||= Object.fromEntries(FIT_IDS.map(id => [id, val(id)]));
+    $('tAuto').checked = false; $('tLevel').value = r.level; $('btnFitUndo').hidden = false;
+    if (!all) { box.textContent = `Nível calculado por "${m.name}": ${menos(r.level.toFixed(1)).replace('.', ',')} dB. O formato do alvo não mudou.`; return true; }
+    $('lfCut').value = r.lfCut; if (r.lfCut) $('lfSlope').value = String(r.lfSlope);
+    if (r.hfCut || val('tType') !== 'sub') $('hfCut').value = r.hfCut; if (r.hfCut) $('hfSlope').value = String(r.hfSlope);
+    if (r.hfFall !== null) $('hfFall').value = r.hfFall;
+    const v = (x, d = 1) => menos(+x.toFixed(d)).replace('.', ','), cut = (f, s) => `${fmtHz(f).replace('.', ',')} Hz (${s} dB/oit)`;
+    box.textContent = `Calculado por "${m.name}": nível ${v(r.level)} dB`
+      + (r.hfFall !== null ? `, agudos −${v(r.hfFall)} dB/oit` : '') + '. '
+      + (r.lfCut ? `A caixa desce até ${cut(r.lfCut, r.lfSlope)}. ` : '') + (r.hfCut ? `Nos agudos, vai até ${cut(r.hfCut, r.hfSlope)}. ` : '')
+      + (val('roomCurve') && num('lfRise') ? `O reforço de graves (${v(num('lfRise'))} dB) é escolha sua e não mudou. ` : '') + (st.house ? 'Formato da house curve mantido. ' : '')
+      + (r.clamped.includes('fall') ? 'Os agudos caem mais que o limite de 1,5 dB/oitava: confira a caixa, a mira e o microfone.' : '');
+    return true;
   }
 
   // ---------------- Gráfico ----------------
@@ -1138,8 +1163,6 @@
   }
   function runEQ(optimizeOnly) {
     const m = activeMeas(); if (!m) { toast('Selecione ou faça uma medição primeiro.'); return; }
-    const target = computeTarget(m);
-    const sm = D.smooth(measDb(m), smoothArg(val('smEq')), G);
     const s = eqSettings();
     const manual = st.filters.filter(f => !f.auto);
     s.fixed = manual;
@@ -1151,6 +1174,8 @@
     if (val('noNull')) s.noBoost = qa.noBoost;
     if (qa.score < 50 && !confirm(`A medição "${m.name}" tem índice de qualidade ${qa.score}/100 (${qa.rating}).\n\n` +
       qa.findings.filter(f => f.sev !== 'info').map(f => '• ' + f.title).join('\n') + '\n\nOs filtros podem ficar errados. Calcular mesmo assim?')) return;
+    if (val('tFit') && !optimizeOnly && !applyFit(m)) toast($('fitInfo').textContent + ' Usei o alvo que já estava na tela.');
+    const target = computeTarget(m), sm = D.smooth(measDb(m), smoothArg(val('smEq')), G);
     const t0 = performance.now();
     const r = D.autoEQ(sm, target, s, G);
     st.filters = pa2Round([...manual, ...r.filters].sort((a, b) => a.fc - b.fc)); st.range = r.range; st.eqBasis = basis; st.eqFor = m.id;
@@ -1515,6 +1540,8 @@
   $('btnCal').onclick = () => pick('cal');
   $('btnHouse').onclick = () => pick('house');
   $('btnDemo').onclick = demoRoom;
+  $('btnFit').onclick = () => { if (applyFit(activeMeas())) { st.y = null; setStatus('Alvo ajustado pela medição'); if (st.filters.some(f => f.auto)) toast('O alvo mudou. Calcule os filtros de novo.'); } redraw(); save(); };
+  $('btnFitUndo').onclick = () => { const o = st.fitOld; if (o) for (const id of FIT_IDS) { if ($(id).type === 'checkbox') $(id).checked = o[id]; else $(id).value = o[id]; } st.fitOld = null; $('btnFitUndo').hidden = true; $('fitInfo').textContent = 'Alvo anterior restaurado.'; st.y = null; redraw(); save(); };
   $('btnEQ').onclick = () => runEQ(false);
   $('btnOpt').onclick = () => runEQ(true);
   $('btnClear').onclick = () => { st.filters = st.filters.filter(f => !f.auto); st.range = null; renderTable(); redraw(); save(); };
@@ -1685,7 +1712,7 @@
     st.eqBasis = d.eqBasis; st.eqFor = d.eqFor; nextColor = d.nextColor || 0; calGrid = null; qCache.clear(); st.y = null;
     st.projectName = p.name || ''; showProjectName();
     setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); $('outLvlV').textContent = $('outLvl').value;
-    syncTabs(); syncLiveUi(); irCache.clear(); splRefUi(); drawSpl(); st.det = null;
+    syncTabs(); syncLiveUi(); irCache.clear(); splRefUi(); drawSpl(); st.det = null; st.fitOld = null; $('btnFitUndo').hidden = true; $('fitInfo').textContent = '';
     if (window.XO) window.XO.restore(p.xover);
     renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); save(); setMode(p.mode === 'xover' ? 'xover' : 'room');
   }

@@ -321,6 +321,45 @@
     return s / (iHi - iLo + 1);
   }
 
+  // Alvo calculado pela medição: acha o nível, a queda dos agudos e os cortes naturais da caixa, para o Auto-EQ não gastar filtros
+  // com diferença de volume nem tentar reforçar onde a caixa não responde. Modelo próprio, ajuste robusto (Huber): picos de modos e
+  // vales de cancelamento pesam pouco. O reforço de graves NÃO é estimado: numa medição ele se confunde com os modos da sala (em salas
+  // simuladas, o erro foi maior que o de um valor fixo) e é questão de gosto; fica o que está na tela.
+  // levelOnly: usa o formato que está na tela (cortes, curva de sala, house curve) e acha só o nível.
+  // o = {type:'full'|'bass'|'sub', levelOnly, room (ajustar a queda), opts (opções atuais do targetShape), weight?}
+  // Devolve {ok, level, hfFall, lfCut, lfSlope, hfCut, hfSlope, clamped, rms, band} ou {ok:false, why}
+  function fitTarget(db, o, grid = GRID) {
+    const sm = smooth(db, 6, grid), n = grid.length, sub = o.type === 'sub', w = i => o.weight ? o.weight[i] : 1, at = f => { let i = 0; while (i < n - 1 && grid[i] < f) i++; return i; };
+    const hs = o.opts.hfFall, fit = !o.levelOnly && o.room && !sub && hs && !(o.opts.house && o.opts.house.f.length), MAXF = 1.5, pref = fit ? Math.max(0, Math.min(MAXF, hs.slope || 0)) : 0;
+    const cL = o.levelOnly && o.opts.lfCut || 0, cH = o.levelOnly && o.opts.hfCut || 20000; // cortes já escolhidos: o nível sai de dentro deles
+    const fixed = targetShape({ ...o.opts, ...(o.levelOnly ? {} : { lfCut: 0, hfCut: 0 }), ...(fit ? { hfFall: null } : {}) }, grid), kF = fit ? targetShape({ hfFall: { ...hs, slope: 1 } }, grid) : null;
+    const a0 = at(sub ? 30 : 300), b0 = at(sub ? 90 : 2000), v0 = Array.from(sm.slice(a0, b0 + 1), (v, i) => v - fixed[a0 + i]).sort((x, y) => x - y);
+    let L = v0[v0.length >> 1], fall = pref, lo = a0, hi = b0, lf = { f: 0, s: 24 }, hf = { f: 0, s: 24 }; if (!Number.isFinite(L)) return { ok: false, why: 'vazia' };
+    const model = i => L + fixed[i] + (kF ? fall * kF[i] : 0), usable = i => w(i) > 0.3, hub = (d, i) => w(i) * (Math.abs(d) > 1 ? 1 / Math.abs(d) : 1);
+    const level = () => { for (let k = 0; k < 8; k++) { let num = 0, den = 0; for (let i = lo; i <= hi; i++) if (usable(i)) { const d = sm[i] - model(i), u = hub(d, i); num += u * d; den += u; } if (den) L += num / den; } };
+    // corte natural: entre todas as frequências e inclinações da tela, a que melhor explica a borda; sem corte, se a melhora for pequena
+    const edge = (low, f1, f2, a, b, slopes) => {
+      const err = (f, p) => { let e = 0; for (let i = a; i <= b; i++) e += Math.min(Math.abs(sm[i] - model(i) + (f ? 10 * Math.log10(1 + Math.pow(low ? f / grid[i] : grid[i] / f, p)) : 0)), 15); return e / (b - a + 1); };
+      const none = err(0); let best = { f: 0, s: 24, e: none };
+      for (const s of slopes) for (let f = f1; f <= f2; f *= 1.04) { const e = err(f, s / 3); if (e < best.e) best = { f, s, e }; }
+      return none - best.e > 0.8 ? best : { f: 0, s: 24, e: none };
+    };
+    for (let it = 0; it < 5; it++) {
+      lf = edge(true, 16, sub ? 60 : 1000, at(12), at(sub ? 90 : 1500), [12, 24, 36, 48]); hf = edge(false, sub ? 50 : 200, 16000, at(sub ? 40 : 150), at(19000), [12, 24, 48]);
+      if (!sub && hf.f && hf.f < 1000) return { ok: false, why: 'sub' }; if (!sub && lf.f > 300) return { ok: false, why: 'via' };
+      lo = at(Math.max(sub ? 20 : 30, lf.f * (sub ? 1.2 : 1.5), cL * 1.2)); hi = at(Math.min(sub ? 200 : 10000, (hf.f || 20000) * 0.7, cH * 0.8)); if (hi - lo < PPO * (sub ? 0.4 : 2)) return { ok: false, why: 'curta' };
+      let used = 0; for (let i = lo; i <= hi; i++) used += usable(i); if (used < (hi - lo) * 0.4) return { ok: false, why: 'confianca' };
+      level();
+      if (kF) for (let k = 0; k < 8; k++) { // queda dos agudos, puxada de leve para o valor da tela
+        let a = 1e-6, b = 0, c = PPO * 2, d = 0, e = 0; for (let i = lo; i <= hi; i++) { if (!usable(i)) continue; const y = sm[i] - model(i), u = hub(y, i), x = kF[i], t = sm[i] - fixed[i]; a += u; b += u * x; c += u * x * x; d += u * t; e += u * x * t; }
+        e += PPO * 2 * pref; fall = Math.max(0, Math.min(MAXF, (a * e - b * d) / (a * c - b * b))); L = (d - b * fall) / a;
+      }
+    }
+    const raw = fall; fall = Math.round(fall * 10) / 10; level();
+    let c = 0, e2 = 0; for (let i = lo; i <= hi; i++) if (usable(i)) { e2 += (sm[i] - model(i)) ** 2; c++; }
+    return { ok: true, level: +L.toFixed(1), hfFall: kF ? +fall.toFixed(1) : null, lfCut: Math.round(lf.f), lfSlope: lf.s, hfCut: Math.round(hf.f), hfSlope: hf.s,
+      clamped: kF && raw >= MAXF - 0.01 ? ['fall'] : [], rms: Math.sqrt(e2 / c), band: [grid[lo], grid[hi]] };
+  }
   // ---------- Biquads RBJ ----------
   function biquad(type, fc, gain, q, fs) {
     const A = Math.pow(10, gain / 40), w0 = 2 * Math.PI * fc / fs, c = Math.cos(w0), s = Math.sin(w0), al = s / (2 * q);
@@ -1553,7 +1592,7 @@
   }
 
   const api = { parseSmaart, smaartToGrid, compareTraces, cohAlert, weightDb, splMeter, toneCheck, MULTI_WIN,tfPlan, tfReset, tfAdd, tfRead, bandPower, bandCenters, groupDelay, unwrapPhase, octaveIR, envelopeIR, peakDb, schroederDb, stiFromIR, averageTraces, timeShift, compareFilterResponse, quantizePeq, fdwLength, arrivalIndex, onsetIndex, smoothCx, binsToGridCx, positionReport, fft, nextPow2, logGrid, GRID, PPO, logSweep, pinkNoise, deconvolve, windowIR, powerToGrid, irToResponse,
-    smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, biquad, filterDb, eqDb, autoEQ, maxQ,
+    smooth, varFrac, resampleToGrid, parseFreqTable, parseCxTable, importCx, targetShape, autoLevel, fitTarget, biquad, filterDb, eqDb, autoEQ, maxQ,
     exportAPO, exportText, exportCamilla, exportBiquads, exportResponse, fdwResponse, xoSections, sectionsCx, deembed, designCrossover, cxDb, exportXoverText, exportXoverCamilla, PA2, PROCESSORS, exportProcXover, exportProcRoom, q2bw, bw2q, exportPA2Xover, exportPA2Room, analyzeSweep, assess, findNulls, findReflections, roomModes, median };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DSP = api;
 })(typeof window !== 'undefined' ? window : globalThis);
