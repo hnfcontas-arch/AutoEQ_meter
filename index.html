@@ -110,9 +110,15 @@
   .list { grid-column:1/3; display:flex; flex-direction:column; gap:4px; }
   .item { display:flex; align-items:center; gap:6px; background:var(--panel2); padding:4px 6px; border-radius:5px; border:1px solid transparent; }
   .item.active { border-color:var(--acc); }
-  .item .sw { width:10px; height:10px; border-radius:2px; flex:none; }
+  .item .sw { width:16px; height:16px; padding:0; border:0; border-radius:3px; flex:none; background:none; cursor:pointer; } .item .sw::-webkit-color-swatch-wrapper { padding:0; } .item .sw::-webkit-color-swatch { border:1px solid var(--line); border-radius:3px; }
+  .ovlist { position:absolute; left:60px; bottom:52px; max-width:46%; font-size:12px; background:var(--color-legend-bg); border-radius:5px; padding:3px 7px; pointer-events:none; line-height:1.5; }
+  .ovlist[hidden], .cohwarn[hidden] { display:none; } .ovlist div { display:flex; align-items:center; gap:6px; color:var(--mut); } .ovlist .on { color:var(--tx); font-weight:600; } .ovlist i { width:14px; height:3px; border-radius:2px; flex:none; } .ovlist span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ovlist b { margin-left:auto; padding-left:8px; font-variant-numeric:tabular-nums; color:var(--tx); }
+  .cohwarn { position:absolute; right:14px; bottom:52px; max-width:min(380px, 48%); font-size:12px; line-height:1.4; background:var(--panel); border:1px solid var(--warn); border-left-width:4px; border-radius:5px; padding:4px 8px; pointer-events:none; } .cohwarn.err { border-color:var(--bad); }
   .item span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
-  .item button { padding:1px 6px; font-size:11px; }
+  .item button { padding:1px 6px; font-size:11px; } .item .det.has { color:var(--acc); border-color:var(--acc); }
+  .mdet { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:8px; margin-top:-2px; border:1px solid var(--line); border-radius:5px; } .mdet .full { grid-column:1/3; } .mdet textarea { display:block; width:100%; margin-top:4px; resize:vertical; font:inherit; color:var(--tx); background:var(--panel2); border:1px solid var(--color-border-strong); border-radius:4px; padding:5px 6px; box-sizing:border-box; } .mdet input { flex:1; min-width:0; }
+  .splbig { display:flex; align-items:baseline; justify-content:center; gap:6px; font-variant-numeric:tabular-nums; } .splbig b { font-size:44px; line-height:1.1; font-weight:650; } .splbig span { color:var(--mut); }
+  .splrow { display:flex; gap:6px; } .splrow span { flex:1; background:var(--panel2); border-radius:5px; padding:5px 8px; } .splrow small { display:block; color:var(--mut); } .splrow b { font-size:17px; font-variant-numeric:tabular-nums; } #splInfo.bad { color:var(--warn); } #splBox [hidden] { display:none !important; }
   footer { grid-column:1; border-top:1px solid var(--line); background:var(--panel); max-height:28vh; overflow:auto; }
   .eqbar { display:flex; gap:8px; align-items:center; padding:6px 12px; flex-wrap:wrap; background:var(--panel); }
   .eqbar .count { color:var(--mut); font-variant-numeric:tabular-nums; } .eqbar #btnAdd { margin-left:auto; }
@@ -205,6 +211,16 @@
   .vuscale { display:flex; gap:2px; font-size:10px; color:var(--mut); font-variant-numeric:tabular-nums; } .vuscale span { flex:1; } .vuscale span:last-child { flex:1.4; margin-left:4px; }
   .vuchk { display:flex; gap:5px; align-items:flex-start; font-size:12px; min-height:32px; } .vuchk svg { flex:none; margin-top:1px; }
   .vupop .row > button { flex:1; }
+  /* leitura por cursor (linha nos dois gráficos) e controles do gráfico de baixo */
+  .readout { white-space:pre-line; line-height:1.45; } .readout:not(:empty) { background:var(--color-legend-bg); padding:2px 6px; border-radius:4px; z-index:1; }
+  .xcur, .xlock { position:absolute; top:10px; bottom:22px; width:0; border-left:1px dashed var(--mut); pointer-events:none; } .xlock { border-left:1px solid var(--warn); }
+  .xcur[hidden], .xlock[hidden] { display:none; }
+  .lowctl { position:absolute; top:6px; right:14px; display:flex; gap:6px; align-items:center; font-size:12px; background:var(--color-legend-bg); border-radius:5px; padding:2px 4px; z-index:1; }
+  .lowctl[hidden], .lowctl > [hidden] { display:none !important; } .lowctl select, .lowctl button { padding:2px 5px; } .lowctl label { display:flex; gap:4px; align-items:center; white-space:nowrap; }
+  .viewbar .views { flex:1; min-width:0; } .views button { white-space:nowrap; }
+  @media (max-width:1400px) { .views button { padding:0 7px; } .viewbar .vlabel:first-child, .viewbar .vsep { display:none; } } @media (max-width:1250px) { .viewbar .vlabel { display:none; } }
+  .helppop { left:50%; right:auto; transform:translateX(-50%); width:min(680px, calc(100vw - 32px)); } .helppop h3 { margin:6px 0 2px; font-size:13px; } .helppop p { margin:0 0 4px; } .helppop kbd { font:inherit; font-weight:650; border:1px solid var(--color-border-strong); border-radius:4px; padding:0 5px; }
+  .keys { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:4px 14px; }
   .tag { display:inline-block; font-size:10px; font-weight:650; letter-spacing:.04em; padding:1px 5px; border-radius:3px; background:color-mix(in srgb, var(--warn) 13%, transparent); color:var(--warn); border:1px solid color-mix(in srgb, var(--warn) 33%, transparent); vertical-align:1px; }
 </style>
 </head>
@@ -253,22 +269,40 @@
     <button data-v="ph" class="on">Fase</button>
     <button data-v="ir">Impulso</button>
     <button data-v="rta">RTA</button>
+    <button data-v="sg">Espectrograma</button>
     <button data-v="coh">Coerência</button>
+    <button data-v="cmp">Comparar</button>
     <button data-v="eq">Filtros</button>
     <button data-v="q">Qualidade</button>
   </div>
+  <button id="btnHelp" class="themebtn" type="button" aria-expanded="false" aria-controls="helpPop" title="Como ler os gráficos e atalhos de teclado (?)"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>Como ler</button>
   </div>
   <div class="chart" id="topWrap">
     <canvas id="top" role="img" aria-label="Gráfico de magnitude"></canvas>
+    <i class="xcur room-only" hidden></i><i class="xlock room-only" hidden></i>
     <div class="readout room-only" id="readout"></div>
     <div class="legend room-only" id="legend"></div>
+    <div class="ovlist room-only" id="ovList" hidden></div>
+    <div class="cohwarn room-only" id="cohWarn" role="status" hidden></div>
     <div class="empty room-only" id="emptyTop" hidden>
       <b>Nenhuma medição ainda</b>
       <span>Ative o áudio e meça a primeira posição, ou veja o app funcionando com uma sala simulada.</span>
       <div class="row"><button class="pri" id="emMeasure">Medir agora</button><button id="emDemo">Ver demonstração</button></div>
     </div>
   </div>
-  <div class="chart"><canvas id="bottom" role="img" aria-label="Gráfico de fase"></canvas></div>
+  <div class="chart"><canvas id="bottom" role="img" aria-label="Gráfico de fase"></canvas>
+    <i class="xcur room-only" hidden></i><i class="xlock room-only" hidden></i>
+    <div class="lowctl room-only" id="lowCtl" role="group" aria-label="Opções do gráfico de baixo">
+      <select id="phView" data-for="ph" aria-label="O que mostrar no gráfico de fase"><option value="wrap">Fase (±180°)</option><option value="unwrap">Fase desdobrada</option><option value="gd">Atraso de grupo (ms)</option></select>
+      <select id="irView" data-for="ir" aria-label="Escala do impulso"><option value="lin">Linear</option><option value="log">Log (dB)</option><option value="etc">Envelope (ETC)</option></select>
+      <select id="irBand" data-for="ir" aria-label="Filtro de oitava do impulso"><option value="0">Faixa inteira</option><option value="63">63 Hz</option><option value="125">125 Hz</option><option value="250">250 Hz</option><option value="500">500 Hz</option><option value="1000">1 kHz</option><option value="2000">2 kHz</option><option value="4000">4 kHz</option><option value="8000">8 kHz</option></select>
+      <label data-for="ir"><input type="checkbox" id="irSch">Schroeder</label>
+      <button id="irZoomBtn" data-for="ir" type="button">Janela inteira</button>
+      <select id="rtaBand" data-for="rta" aria-label="Resolução do RTA"><option value="0">Linha fina</option><option value="1">1 oitava</option><option value="3" selected>1/3 oitava</option><option value="6">1/6 oitava</option><option value="12">1/12 oitava</option></select>
+      <label data-for="rta"><input type="checkbox" id="rtaPeak">Reter picos</label>
+      <label data-for="cmp">Referência <select id="cmpRef" aria-label="Medição de referência da comparação"></select></label>
+      <label data-for="cmp"><input type="checkbox" id="cmpNorm" checked>Igualar nível</label>
+    </div></div>
 </main>
 
 <aside id="passos" tabindex="-1" aria-label="Ajustes e passos">
@@ -344,9 +378,17 @@
       <label class="f sw-only">Janela IR esq. / dir. (ms)</label>
       <div class="row sw-only"><input id="winL" type="number" value="125" style="width:60px"><input id="winR" type="number" value="500" style="width:60px"></div>
       <label class="f pn-only">Resolução (FFT)</label>
-      <select id="fftPow" class="pn-only"><option value="13">8K</option><option value="14" selected>16K</option><option value="15">32K</option></select>
+      <select id="fftPow" class="pn-only" title="Janela múltipla: FFT longa nos graves e curta nos agudos, com mais detalhe embaixo e menos sala em cima"><option value="mtw" selected>Janela múltipla</option><option value="13">8K</option><option value="14">16K</option><option value="15">32K</option></select>
       <label class="f pn-only">Média</label>
-      <select id="avgT" class="pn-only"><option value="0.5">rápida</option><option value="0.85" selected>média</option><option value="0.95">lenta</option></select>
+      <select id="avgT" class="pn-only"><option value="0.5">rápida</option><option value="0.85" selected>média</option><option value="0.95">lenta</option><option value="1">infinita (acumula)</option></select>
+      <label class="f pn-only" for="magAvg">Tipo de média</label>
+      <select id="magAvg" class="pn-only" title="Complexa: trata reverberação e ruído como erro. Energia: inclui a sala, mais perto do que se ouve com música"><option value="cx" selected>Complexa (som direto)</option><option value="pow">Energia (inclui a sala)</option></select>
+      <label class="chk pn-only"><input type="checkbox" id="cohAlertOn" checked>Avisar coerência baixa</label>
+      <label class="f pn-only" for="cohBlank">Ocultar coerência abaixo de</label>
+      <input id="cohBlank" class="pn-only" type="number" min="0" max="0.95" step="0.05" value="0" title="0 = mostra tudo, só mais apagado. Vale para magnitude, fase e comparação">
+      <label class="chk pn-only" title="Nas pausas e nas frequências que o sinal não está tocando, mantém a última leitura boa em vez de medir o ruído da sala"><input type="checkbox" id="refGate" checked>Ignorar frequências sem sinal na referência</label>
+      <label class="f pn-only" for="liveSrc">Sinal</label>
+      <select id="liveSrc" class="pn-only"><option value="pink" selected>Ruído rosa do app</option><option value="file">Arquivo de música…</option><option value="none">Nenhum (sinal externo)</option></select>
       <label class="f full" for="dspState">EQ de sala no processador durante a medição</label>
       <select id="dspState" class="full" title="Evita corrigir duas vezes: diz se a medição já inclui um EQ programado"><option value="flat">Plano (sem EQ de sala programado)</option><option value="app">Com o EQ deste app já programado</option><option value="other">Com outro EQ / não sei</option></select>
       <label class="f full">Nome da medição</label>
@@ -354,13 +396,34 @@
       <button id="btnLevels" class="full" disabled title="Grava 1 s de silêncio e toca um sweep curto para conferir nível, ruído e folga"><svg class="ic" aria-hidden="true"><use href="#i-levels"/></svg>Checar níveis</button>
       <div id="lvlBox" class="full"></div>
       <label class="f" for="dlyMs">Atraso (ms)</label>
-      <input id="dlyMs" type="number" step="0.01" min="0" placeholder="auto">
+      <div class="row full"><input id="dlyMs" type="number" step="0.01" min="0" placeholder="auto" style="flex:1;min-width:0"><button id="dlyDn" type="button" class="pn-only" aria-label="Diminuir o atraso em 1 amostra" title="−1 amostra (,)">−</button><button id="dlyUp" type="button" class="pn-only" aria-label="Aumentar o atraso em 1 amostra" title="+1 amostra (.)">+</button></div>
+      <label class="chk pn-only"><input type="checkbox" id="dlyTrack">Seguir o atraso (microfone em movimento ou vento)</label>
       <button id="btnFind" class="full" disabled title="Toca ruído rosa por ~2 s e acha o atraso entre a referência e o microfone"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Delay finder</button>
       <div class="hint" id="dlyInfo">Vazio = automático. No tempo real, o atraso alinha a referência ao microfone.</div>
       <button id="btnMeasure" class="go full sw-only" disabled>▶ Medir (sweep)</button>
       <div class="hint sw-only">O sweep acha o atraso sozinho, pelo pico do impulso, e mostra o resultado acima.</div>
       <button id="btnPink" class="go full pn-only" disabled><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>Ligar ruído rosa</button>
+      <button id="btnReset" class="full pn-only" disabled title="Recomeça a média para ver logo o efeito de um ajuste (V)">Recomeçar média</button>
+      <input type="file" id="musicIn" accept="audio/*" hidden>
+      <div class="hint pn-only" id="srcInfo"></div>
       <div class="hint pn-only">Com o ruído rosa ligado, o gráfico de cima mostra a resposta em tempo real (mais forte onde a coerência é alta) e o de baixo, RTA ou coerência. Use <b>Capturar</b> para guardar a curva.</div>
+    </div>
+  </details>
+
+  <details class="room-only" id="sec-spl">
+    <summary>Medidor de SPL</summary>
+    <div id="splBox">
+      <div class="splbig full"><b id="splNow">—</b><span id="splUnit">dB(A)</span></div>
+      <label class="f" for="splW">Ponderação</label><select id="splW"><option value="A" selected>A (volume percebido)</option><option value="C">C (inclui graves)</option></select>
+      <label class="f" for="splT">Resposta</label><select id="splT"><option value="slow" selected>Slow (1 s)</option><option value="fast">Fast (125 ms)</option></select>
+      <div class="splrow full"><span><small id="splLeqN">LAeq</small><b id="splLeq">—</b></span><span><small>Máximo</small><b id="splMax">—</b></span><span><small>Tempo</small><b id="splSec">—</b></span></div>
+      <button id="btnSplZero" type="button" class="full" title="Recomeça a média (Leq), o máximo e o tempo">Zerar Leq e máximo</button>
+      <div class="hint" id="splInfo">Ative o áudio no passo 1 para medir.</div>
+      <label class="f" for="splRef">Calibrar com</label><select id="splRef"><option value="94" selected>Calibrador 94 dB</option><option value="114">Calibrador 114 dB</option><option value="A">Decibelímetro em dB(A)</option><option value="C">Decibelímetro em dB(C)</option></select>
+      <label class="f" for="splRead" id="splReadLbl" hidden>Leitura dele (dB)</label><div class="row" id="splReadRow" hidden><input id="splRead" type="number" min="30" max="140" step="0.1" placeholder="ex.: 85" style="flex:1"></div>
+      <div class="hint" id="splHow"></div>
+      <button id="btnSplCal" type="button" disabled>Calibrar</button><button id="btnSplClr" type="button" hidden>Remover calibração</button>
+      <div class="hint">Serve de orientação. Não substitui um decibelímetro certificado em laudo ou fiscalização.</div>
     </div>
   </details>
 
@@ -368,11 +431,37 @@
     <summary>Medições</summary>
     <div>
       <div class="list" id="mList"></div>
+      <button id="ovAll">Sobrepor todas</button>
+      <button id="ovNone">Só a ativa</button>
+      <label class="chk"><input type="checkbox" id="ovNames" checked>Nomes das curvas no gráfico</label>
+      <label class="chk" title="Só na tela: desloca as outras curvas para a altura da ativa"><input type="checkbox" id="ovLevel">Igualar níveis na tela</label>
       <button id="btnAvg">Média das marcadas</button>
-      <button id="btnImport">Importar .txt</button>
+      <button id="btnImport" title="Aceita vários arquivos de uma vez: Smaart, REW, Open Sound Meter">Importar .txt</button>
+      <label class="f" for="avgType">Tipo da média</label>
+      <select id="avgType" title="Como juntar as posições marcadas"><option value="pow" selected>Energia</option><option value="npow">Energia, níveis igualados</option><option value="wdb">dB, pela confiança</option><option value="db">dB simples</option></select>
       <button id="btnDemo">Sala de demonstração</button>
       <label class="f">Suavização (exibição)</label>
       <select id="smView"><option value="0">nenhuma</option><option value="48">1/48</option><option value="24">1/24</option><option value="12">1/12</option><option value="6" selected>1/6</option><option value="3">1/3</option><option value="var">variável</option></select>
+    </div>
+  </details>
+
+  <details id="sec-smaart">
+    <summary>Conferir com o Smaart</summary>
+    <div>
+      <div class="hint full">Mede a mesma caixa nos dois programas e mostra quanto eles diferem. <b>Não mexa</b> no microfone, no volume nem no EQ entre as duas medições.
+        <br>1. Aqui: meça ou capture uma curva.
+        <br>2. No Smaart: acerte o atraso, meça a função de transferência sem suavização, com o limite de coerência (blanking) em 0, e guarde a curva.
+        <br>3. Selecione a curva guardada, tecle <b>Ctrl + C</b> e clique em <b>Colar do Smaart</b>.</div>
+      <button id="smPaste">Colar do Smaart</button>
+      <button id="smFile">Importar arquivo…</button>
+      <label class="f full" for="smA">Medição deste app</label><select id="smA" class="full"></select>
+      <label class="f full" for="smB">Curva do Smaart</label><select id="smB" class="full"></select>
+      <label class="chk" title="O Smaart mostra por padrão a raiz da coerência; este app usa a forma ao quadrado. Marque só se a opção Squared Coh estiver ligada lá."><input type="checkbox" id="smSq">No Smaart, "Squared Coh" está ligado</label>
+      <button id="smRun" class="full">Comparar</button>
+      <div id="smOut" class="full"></div>
+      <label class="chk" title="O nível depende dos ganhos da placa: muda se você mexer neles"><input type="checkbox" id="smLvl">Corrigir também o nível</label>
+      <button id="smApply" class="full" disabled title="Passa a descontar a diferença das medições feitas aqui">Aplicar correção</button>
+      <div id="corrBox" class="full" hidden><label class="chk"><input type="checkbox" id="corrOn">Correção ativa</label><div class="hint" id="corrTxt"></div><button id="corrX">Remover correção</button></div>
     </div>
   </details>
 
@@ -404,6 +493,7 @@
       <select id="tType"><option value="full">Faixa completa</option><option value="bass">Limitada em graves (HPF)</option><option value="sub">Subwoofer</option></select>
       <label class="f">Nível (dB)</label>
       <div class="row"><input id="tLevel" type="number" step="0.5" value="75" style="width:70px"><label class="row"><input type="checkbox" id="tAuto" checked>auto</label></div>
+      <label class="f" for="tTol">Tolerância (± dB)</label><input id="tTol" type="number" min="0" max="12" step="0.5" value="3" title="Faixa sombreada em volta do alvo. 0 = não mostrar">
       <label class="f">Corte LF (Hz) / slope</label>
       <div class="row"><input id="lfCut" type="number" value="0" style="width:60px"><select id="lfSlope"><option>12</option><option selected>24</option><option>36</option><option>48</option></select></div>
       <label class="f">Corte HF (Hz) / slope</label>
@@ -483,7 +573,7 @@
   <div class="kpis" role="group" aria-label="Resultados">
     <div class="kpi-t main"><span class="lab">Desvio do alvo (RMS)</span>
       <span class="val"><span id="kBefore">—</span><span class="arrow" id="kArrow" hidden> → </span><span id="kAfter"></span> <small>dB</small> <span class="delta" id="kDelta"></span></span>
-      <span class="sub">faixa <span id="kRange">—</span></span></div>
+      <span class="sub">faixa <span id="kRange">—</span><span id="kTol"></span></span></div>
     <div class="kpi-t"><span class="lab">Headroom (preamp)</span><span class="val"><span id="kPre">—</span> <small>dB</small></span><span class="sub">baixe a entrada nisso</span></div>
     <div class="kpi-t" title="Índice heurístico 0–100, não é probabilidade. Veja a aba Qualidade."><span class="lab">Índice de qualidade</span><span class="val"><span id="kQ">—</span> <small>/100</small></span><span class="sub" id="kQname">medição ativa</span></div>
     <div class="kpi-t"><span class="lab">Exportação</span><span class="val txt" id="kMode">—</span><span class="sub">como o EQ entra no processador</span></div>
@@ -513,10 +603,16 @@
   <div class="hint xo-only">No modo Vias, cheque os níveis pelo botão de cada via: ele usa a saída e a faixa de sweep certas para o falante.</div>
   <div id="vuLvlBox" class="room-only"></div>
 </div>
-<input type="file" id="fileIn" accept=".txt,.csv,.frd,.cal" hidden>
+<div class="vupop helppop" id="helpPop" role="dialog" aria-label="Como ler os gráficos e atalhos" hidden>
+  <div class="vuhead"><b>Como ler os gráficos</b><button id="helpClose" type="button" aria-label="Fechar ajuda">✕</button></div>
+  <div id="helpBody"></div>
+  <div class="vuhead"><b>Atalhos (modo Sala / EQ)</b><label class="row"><input type="checkbox" id="keysOn" checked>ligados</label></div>
+  <div class="keys" id="helpKeys"></div>
+</div>
+<input type="file" id="fileIn"accept=".txt,.csv,.frd,.cal" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="dsp.js?v=1.23.0"></script>
-<script src="app.js?v=1.23.0"></script>
-<script src="xover.js?v=1.23.0"></script>
+<script src="dsp.js?v=1.26.1"></script>
+<script src="app.js?v=1.26.1"></script>
+<script src="xover.js?v=1.26.1"></script>
 </body>
 </html>

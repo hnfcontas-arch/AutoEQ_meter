@@ -37,8 +37,100 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
 - **Embaixo: fase** (aba **Fase**, a padrão). Mostra a fase da medição ativa (mais forte) e das outras visíveis (mais fracas), suavizada pela mesma opção de suavização da tela. A referência de tempo é a chegada do impulso, para que a distância até o microfone não vire uma "espiral" de fase. Some onde a magnitude fica 40 dB abaixo do máximo, porque ali não há sinal para medir fase. Com filtros de EQ, a linha tracejada é a fase prevista, isto é, a medida mais a fase dos próprios filtros.
   - Com o ruído rosa ligado, a fase aparece em **tempo real** (H = Sxy/Sxx, a partir do atraso do Delay finder) e fica mais apagada onde a coerência é baixa.
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
-- As outras abas do gráfico de baixo continuam: Impulso, RTA, Coerência, Filtros e Qualidade.
+- Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
 
+## Correção da versão 1.26.1
+O índice de qualidade só olhava a coerência dentro da faixa do Auto-EQ. Uma curva do tempo real podia receber 100/100 com os agudos ruins. Agora a coerência baixa fora dessa faixa também gera alerta e tira pontos. Medições já feitas são reavaliadas ao abrir.
+
+## Novidades da versão 1.26.0
+
+### Medidor de SPL (passo 2, Medir)
+Mostra o volume em dB(A) ou dB(C), Slow ou Fast, com média (Leq), máximo e tempo. Sem calibração, o valor aparece em dBFS: serve para comparar, mas não é o volume real.
+
+Para calibrar, ative o áudio e escolha em **Calibrar com**:
+- **Calibrador de 94 ou 114 dB** (recomendado): encaixe o microfone, ligue o calibrador e clique em *Calibrar*. O tom precisa ser de 1 kHz.
+- **Decibelímetro**: ligue o ruído rosa, ponha o aparelho ao lado do microfone, digite a leitura dele e clique em *Calibrar*. O erro do decibelímetro passa para o app.
+
+A calibração fica guardada neste navegador, uma por placa e canal. **Ela só vale para o ganho usado na hora**: se mexer no ganho da placa ou trocar de microfone, calibre de novo. O app não tem como perceber essa mudança. Se a entrada saturar, ele avisa.
+
+As curvas A e C seguem as fórmulas da IEC 61672-1, e o arquivo de calibração do microfone é descontado. Mesmo assim, é uma orientação: não substitui um decibelímetro certificado em laudo ou fiscalização.
+
+### Ignorar frequências sem sinal na referência (tempo real)
+Com música, nem toda frequência toca o tempo todo. Nas pausas, o app passava a medir só o ruído da sala e a curva dançava. Agora cada frequência só entra na média quando a referência tem som nela; nas outras fica a última leitura boa. Onde nunca houve som, a coerência fica em 0. Vem ligado, e com ruído rosa não muda o resultado. O RTA continua mostrando tudo.
+
+### Observações e ajuste em dB por curva
+Clique em ⓘ ao lado da medição para anotar posição e condições, e para subir ou descer a curva. **O ajuste muda só o desenho**: Auto-EQ, médias, desvio do alvo e exportação usam o valor medido. O painel mostra também a data, a placa, o pico de entrada e, nas capturas com SPL calibrado, o nível em dB(A). Tudo vai junto no projeto, e as observações saem também no .txt da resposta.
+
+## Novidades da versão 1.25.0
+
+### Conferir com o Smaart (passo 3, Analisar)
+Mede a mesma caixa nos dois programas, mostra a diferença e, se for o caso, corrige as medições deste app.
+1. Deixe o microfone parado e não mexa em volume, EQ nem ganho da placa até o fim. Use o mesmo canal e, de preferência, a mesma referência nos dois (cabo na entrada 2).
+2. Confira se o arquivo de calibração do microfone está carregado nos dois programas, ou em nenhum.
+3. Neste app, faça um sweep ou capture a curva do ruído rosa.
+4. No Smaart, acerte o atraso e meça a função de transferência sem suavização, com o limite de coerência (blanking) em 0. Guarde a curva.
+5. Selecione a curva guardada, tecle **Ctrl + C** e clique em **Colar do Smaart**. Também dá para usar *Export to ASCII* e *Importar arquivo*.
+6. Clique em **Comparar**.
+
+O app só compara onde a coerência passa do limite nas duas medições, desconta o nível e diz uma destas coisas:
+- **Os dois apps concordam**: até 1 dB RMS e até 1,5 dB na tendência. Não há o que corrigir.
+- **Dá para corrigir**: diferença larga e suave, de até 6 dB. O botão *Aplicar correção* passa a descontá-la de sweeps e capturas, nos dois modos. O RTA não muda.
+- **Meça de novo**: pouca coerência, diferença maior que 6 dB ou irregular. O app não deixa corrigir, porque isso não é calibração.
+
+Esses limites são heurísticos. A correção usa a diferença alisada em 1/3 de oitava. **Confirme em outra posição do microfone**: se ali os dois não concordarem, remova a correção. Ela vale para este conjunto de microfone, placa e referência, fica guardada no projeto e pode ser desligada. Médias calculadas antes de ligar ou desligar a correção não mudam: refaça-as.
+
+**Coerência**: o Smaart mostra por padrão a raiz da coerência e este app usa a forma ao quadrado (0,80 lá = 0,64 aqui). A importação converte. Se você ligou *Squared Coh* no Smaart, marque a opção.
+
+### Várias curvas sobrepostas
+- Marque as curvas na lista, ou use **Sobrepor todas** e **Só a ativa**. O gráfico mostra os nomes e o valor de cada uma na frequência do cursor.
+- **Igualar níveis na tela** põe todas na altura da curva ativa, para comparar só o timbre. Os dados não mudam.
+- Clique no quadradinho de cor para trocar a cor da curva.
+- *Importar .txt* aceita vários arquivos de uma vez. Os do Smaart trazem fase e coerência.
+
+### Aviso de coerência baixa
+Aparece no gráfico, ao vivo e na medição ativa, com as faixas ruins, uma faixa âmbar no pé do gráfico e a causa mais provável (atraso, ruído nos graves ou referência). Curvas com coerência baixa recebem ⚠ na lista. O limite é a *Coerência mínima* dos critérios de qualidade (0,7). Para desligar: *Avisar coerência baixa*, no passo 2.
+
+## Novidades da versão 1.24.0
+
+### Tempo real (passo 2, aba Ruído rosa)
+- **Captura em thread própria (AudioWorklet).** Antes, desenhar os gráficos podia corromper trechos da gravação e derrubar a coerência sem motivo acústico. Navegador sem esse recurso usa o método antigo.
+- **FFT: janela múltipla** (padrão em instalações novas). Janela longa nos graves, para separar frequências próximas, e curta nos agudos, para rejeitar reflexões. Quem já usava o app continua com a FFT que tinha: troque no campo *FFT*.
+- **Tipo de média**: a *complexa* reforça o som que chega em fase com a referência e rejeita ruído e reverberação. A de *energia* soma tudo o que chega ao microfone, mesmo fora de fase, e se parece mais com o que se ouve. Muita diferença entre as duas indica sala ou ruído dominando.
+- **Média infinita**: acumula até você clicar em *Recomeçar média*.
+- **Ocultar coerência abaixo de**: esconde os trechos em que não se pode confiar (0 = mostra tudo).
+- **Sinal**: ruído rosa do app, um arquivo de música ou um sinal externo. Com sinal externo e sem cabo de referência, só o RTA e o espectrograma funcionam.
+- **Atraso**: botões − e + andam 1 amostra. *Seguir o atraso* refaz o alinhamento sozinho se o microfone mudar de lugar.
+
+### Gráficos
+- **Fase**: ±180°, desdobrada ou atraso de grupo (ms).
+- **Impulso**: linear, em dB ou envelope (ETC), por faixa de oitava, com a curva de Schroeder.
+- **RTA**: barras por fração de oitava e retenção de picos.
+- **Espectrograma**: frequência × tempo. Uma linha vertical que persiste é uma ressonância ou uma microfonia começando.
+- **Comparar**: cada curva menos a medição de referência, com opção de igualar o nível.
+- **Magnitude**: faixa de tolerância em volta do alvo (passo 4) e a porcentagem da faixa que está dentro dela, antes e depois do EQ. A coerência aparece no alto do gráfico.
+- **Cursor**: mostra frequência, nota musical e comprimento de onda. **Ctrl + clique** fixa um ponto e mostra a diferença até ele. Esc solta.
+
+### Médias de posições e STI
+- A *Média das marcadas* tem quatro tipos: energia; energia com níveis igualados; dB ponderada pela confiança; dB simples.
+- **STI** (inteligibilidade da fala, 0 a 1): estimativa feita a partir da resposta ao impulso do sweep. Não é uma medição conforme a IEC 60268-16, porque não considera o nível real da fala nem o ruído no local.
+
+### Atalhos (modo Sala / EQ)
+| Tecla | O que faz | Tecla | O que faz |
+|---|---|---|---|
+| G | liga ou desliga o tempo real | Espaço | captura a curva |
+| V | recomeça a média | L | procura o atraso |
+| D | liga ou desliga o seguir atraso | , e . | atraso −1 / +1 amostra |
+| C | mostra a coerência | Q | compara com a medição ativa |
+| P | retém os picos do RTA | X | mostra o alvo |
+| Z | próxima medição | 1 a 8 | troca o gráfico de baixo |
+| ? | abre a ajuda | Esc | fecha painéis e solta o cursor |
+
+Os atalhos podem ser desligados no painel *Como ler*.
+
+### Correções
+- A curva em tempo real agora desconta a calibração do microfone.
+- A curva em tempo real aparece no tema claro (antes era branca sobre branco).
+- Esconder *Medição* com *Prevista* ligada não trava mais o gráfico.
 ## Fluxo de uso
 1. **Placa de áudio e gerador**: configure a placa (veja abaixo) e clique em *Ativar áudio*. Ajuste o *Nível de saída* para o pico de entrada ficar entre -20 e -6 dBFS.
    - **VU no topo da tela**: duas barrinhas de LED, **M** (microfone) e **R** (referência). Verde até −6 dBFS, amarelo acima disso e o último LED vermelho quando satura. O vermelho fica aceso até clicar em *Zerar picos* ou começar outra medição.
@@ -108,7 +200,7 @@ As escolhas ficam salvas. A escolha da placa de saída depende do navegador (fun
 ## Controle de qualidade da medição
 Cada medição recebe um **índice de qualidade (0–100, heurístico)**, uma lista de alertas com a causa provável e o que fazer, e um **peso por frequência** que o Auto-EQ usa. Trechos pouco confiáveis contam menos ou nada. No gráfico, aparecem em vermelho; os cancelamentos aparecem em roxo.
 
-O índice **não é probabilidade nem porcentagem de acerto**. É uma nota de triagem: 100 × (0,4 + 0,6 × cobertura) − 25 por erro − 7 por alerta, limitada a 0–100. A aba Qualidade mostra essa conta e uma tabela de **critérios verificáveis**, cada um com o valor medido e o limite: SNR, repetibilidade entre sweeps, variação do atraso, coerência, reflexão mais forte, pico de entrada e desvio entre posições. O que não foi medido aparece como "não medido".
+O índice **não é probabilidade nem porcentagem de acerto**. É uma nota de triagem: 100 × (0,4 + 0,6 × cobertura) − 25 por erro − 7 por alerta, limitada a 0–100. Se a coerência for baixa em mais de 10% do trecho de 40 Hz a 16 kHz, fora da faixa do Auto-EQ, saem mais até 40 pontos, na proporção do trecho ruim (não vale para alvo de subwoofer nem para vias do crossover). A aba Qualidade mostra essa conta e uma tabela de **critérios verificáveis**, cada um com o valor medido e o limite: SNR, repetibilidade entre sweeps, variação do atraso, coerência, reflexão mais forte, pico de entrada e desvio entre posições. O que não foi medido aparece como "não medido".
 
 | Verificação | Como é medida | O que indica |
 |---|---|---|
