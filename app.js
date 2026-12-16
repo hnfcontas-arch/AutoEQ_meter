@@ -837,6 +837,16 @@
   function setOutLevel(db) { $('outLvl').value = Math.max(-40, Math.min(0, Math.round(db))); $('outLvl').dispatchEvent(new Event('input')); }
 
   function lockAudio(on) { for (const id of [...AUDIO_IDS, 'btnAudio', 'btnDetect', 'btnTest', 'btnFind', 'btnLevels', 'btnVuCheck', 'btnPink']) $(id).disabled = on || (id === 'outDev' && !canSink) || (['btnTest', 'btnFind', 'btnLevels', 'btnVuCheck', 'btnPink'].includes(id) && !st.audio); }
+  // Nível de saída: o controle da placa e os botões − / + do ruído rosa mostram e mudam o mesmo valor
+  function levelUi() {
+    const v = num('outLvl'), off = val('liveSrc') === 'none'; // sinal externo: o app não toca nada
+    $('outLvlV').textContent = v; $('genV').textContent = `${String(v).replace('-', '−')} dB`;
+    $('genDn').disabled = off || v <= -40; $('genUp').disabled = off || v >= 0;
+  }
+  function stepLevel(d) {
+    if (val('sig') !== 'live' || val('liveSrc') === 'none' || st.busy || st.audio && st.audio.rec) return; // não muda o nível no meio de uma medição
+    setOutLevel(num('outLvl') + d);
+  }
   // spec: 'lr' (canais 1+2) ou índice do canal físico de saída
   function routeOut(spec) {
     const a = st.audio; if (!a) return;
@@ -1033,6 +1043,7 @@
   function syncLiveUi() {
     if (!st.live) $('btnPink').innerHTML = liveLabel(false);
     $('btnReset').disabled = !st.live; $('dlyUp').disabled = $('dlyDn').disabled = !st.live;
+    levelUi();
     const k = val('liveSrc'), ext = AP.refCh !== 'int';
     putText($('srcInfo'), k === 'file' ? (music ? `Música: ${music.name}. Use uma faixa cheia, com graves e agudos; o app ignora as frequências que ela não está tocando.` : 'Escolha um arquivo de áudio ao ligar. Ele toca em loop, só neste computador.')
       : k === 'none' ? (ext ? 'O app não toca nada: mede o sinal que chega no cabo de referência, como a saída da mesa de som.' : 'O app não toca nada. Sem cabo de referência, só o RTA e o espectrograma funcionam.') : '');
@@ -1437,7 +1448,7 @@
     if (!st.audio) return;
     if (id === 'outCh') routeOut(AP.outCh); else startAudio().catch(audioError);
   });
-  $('outLvl').oninput = () => { $('outLvlV').textContent = $('outLvl').value; if (st.audio) st.audio.out.gain.value = Math.pow(10, num('outLvl') / 20); save(); };
+  $('outLvl').oninput = () => { levelUi(); if (st.audio) st.audio.out.gain.value = Math.pow(10, num('outLvl') / 20); save(); };
   const cap = document.createElement('button'); cap.id = 'btnCapture'; cap.className = 'full'; cap.innerHTML = ic('camera') + 'Capturar curva atual'; cap.style.display = 'none';
   $('btnPink').after(cap); cap.classList.add('pn-only');
   cap.onclick = () => {
@@ -1467,6 +1478,7 @@
   $('btnReset').onclick = resetLive;
   const nudge = d => { const L = st.live; if (L && L.lag !== null && L.hasRef) setLag(L.lag + d, 'Atraso ajustado à mão'); };
   $('dlyUp').onclick = () => nudge(1); $('dlyDn').onclick = () => nudge(-1);
+  $('genUp').onclick = e => stepLevel(e.shiftKey ? 5 : 1); $('genDn').onclick = e => stepLevel(e.shiftKey ? -5 : -1);
   for (const id of ['phView', 'irView', 'irBand', 'irSch', 'rtaBand', 'cmpRef', 'cmpNorm']) $(id).addEventListener('change', () => { syncTabs(); save(); drawBottom(); });
   $('rtaPeak').addEventListener('change', () => { const L = st.live; if (L) { for (const b of L.bands) b.peak.fill(0); L.rtaPk = L.rta; } save(); drawBottom(); });
   $('irZoomBtn').onclick = () => { st.irZoom = st.irZoom === false; drawBottom(); };
@@ -1483,7 +1495,7 @@
     eq: ['Filtros', 'Cada filtro e a soma deles. A soma não deve passar do headroom indicado embaixo. Muitos filtros estreitos juntos costumam indicar que a medição tem detalhe demais para corrigir.'],
     q: ['Qualidade', 'Até onde a medição merece confiança. A barra de baixo vai do vermelho ao verde e é o peso que o Auto-EQ usa. Veja o painel Analisar para a causa de cada problema.'],
   };
-  const KEYS = [['G', 'liga ou desliga o tempo real'], ['Espaço', 'captura a curva do tempo real'], ['V', 'recomeça a média'], ['L', 'procura o atraso (Delay finder)'], ['D', 'liga ou desliga o seguir atraso'], [', .', 'atraso −1 / +1 amostra'], ['C', 'mostra ou esconde a coerência'],
+  const KEYS = [['G', 'liga ou desliga o tempo real'], ['Espaço', 'captura a curva do tempo real'], ['V', 'recomeça a média'], ['L', 'procura o atraso (Delay finder)'], ['D', 'liga ou desliga o seguir atraso'], [', .', 'atraso −1 / +1 amostra'], ['+ −', 'nível do ruído rosa ou da música, 1 dB por toque'], ['C', 'mostra ou esconde a coerência'],
     ['Q', 'compara com a medição ativa'], ['P', 'retém os picos do RTA'], ['X', 'mostra ou esconde o alvo'], ['Z', 'passa para a próxima medição'], ['1 a 8', 'troca o gráfico de baixo'], ['Ctrl + clique', 'fixa o cursor e mostra a diferença'], ['Esc', 'fecha painéis e solta o cursor fixo'], ['?', 'abre esta ajuda']];
   function renderHelp() { $('helpBody').innerHTML = ['top', st.lower].map(k => `<h3>${LER[k][0]}</h3><p>${LER[k][1]}</p>`).join('') + '<div class="hint">Troque a aba do gráfico de baixo para ler sobre os outros.</div>'; $('helpKeys').innerHTML = KEYS.map(([k, t]) => `<div><kbd>${k}</kbd> ${t}</div>`).join(''); }
   function showHelp(on) { $('helpPop').hidden = !on; $('btnHelp').setAttribute('aria-expanded', on); if (on) { renderHelp(); $('helpClose').focus(); } }
@@ -1497,7 +1509,7 @@
     const t = e.target; if (t.closest && t.closest('input:not([type=checkbox]), select, textarea, [contenteditable]')) return;
     if (e.key === ' ' && t.closest && t.closest('button, summary, a, input, [role=dialog]')) return; // espaço continua acionando o controle em foco
     const k = e.key.toLowerCase(), tabs = [...$('lowerTabs').querySelectorAll('button')];
-    const act = { g: () => { setSig('live'); $('btnPink').click(); }, ' ': () => st.live && cap.click(), v: resetLive, l: () => st.audio && delayFinder(), d: () => { flip('dlyTrack'); toast('Seguir o atraso: ' + (val('dlyTrack') ? 'ligado' : 'desligado')); }, ',': () => nudge(-1), '.': () => nudge(1),
+    const act = { g: () => { setSig('live'); $('btnPink').click(); }, ' ': () => st.live && cap.click(), v: resetLive, l: () => st.audio && delayFinder(), d: () => { flip('dlyTrack'); toast('Seguir o atraso: ' + (val('dlyTrack') ? 'ligado' : 'desligado')); }, ',': () => nudge(-1), '.': () => nudge(1), '+': () => stepLevel(1), '=': () => stepLevel(1), '-': () => stepLevel(-1),
       c: () => { st.show.coh = !st.show.coh; buildLegend(); drawTop(); }, x: () => { st.show.target = !st.show.target; buildLegend(); drawTop(); }, p: () => { flip('rtaPeak'); toast('Reter picos: ' + (val('rtaPeak') ? 'ligado' : 'desligado')); },
       q: () => { if (st.active === null) return; fillFcSelects(); $('cmpRef').value = String(st.active); st.lower = 'cmp'; syncTabs(); drawBottom(); },
       z: () => { const v = st.meas.filter(m => m.visible || m.id === st.active); if (v.length < 2) return; st.active = v[(v.findIndex(m => m.id === st.active) + 1) % v.length].id; renderList(); redraw(); save(); }, '?': () => showHelp($('helpPop').hidden) }[k]
@@ -1711,7 +1723,7 @@
     st.active = d.active; st.cal = d.cal || null; st.corr = d.corr || null; st.house = d.house || null; st.filters = d.filters || []; st.range = d.range || null;
     st.eqBasis = d.eqBasis; st.eqFor = d.eqFor; nextColor = d.nextColor || 0; calGrid = null; qCache.clear(); st.y = null;
     st.projectName = p.name || ''; showProjectName();
-    setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); $('outLvlV').textContent = $('outLvl').value;
+    setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); levelUi();
     syncTabs(); syncLiveUi(); irCache.clear(); splRefUi(); drawSpl(); st.det = null; st.fitOld = null; $('btnFitUndo').hidden = true; $('fitInfo').textContent = '';
     if (window.XO) window.XO.restore(p.xover);
     renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); save(); setMode(p.mode === 'xover' ? 'xover' : 'room');
@@ -1835,7 +1847,7 @@
   document.addEventListener('change', a11yAgenda);
   a11yAgenda();
   // ---------------- Inicialização ----------------
-  load(); setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); $('outLvlV').textContent = $('outLvl').value;
+  load(); setSig(val('sig') === 'live' ? 'live' : 'sweep'); applyProc(); levelUi();
   buildLegend(); renderList(); renderTable(); calInfoTxt(); houseInfoTxt(); micInfoTxt(); syncTabs(); syncLiveUi(); showProjectName(); splRefUi();
   buildSteps(st.mode === 'xover' ? 'xover' : 'room');
   fillChannels(2, 2); $('srSel').value = AP.srSel;

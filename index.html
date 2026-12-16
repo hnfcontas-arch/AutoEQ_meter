@@ -402,6 +402,8 @@
       <div class="hint" id="dlyInfo">Vazio = automático. No tempo real, o atraso alinha a referência ao microfone.</div>
       <button id="btnMeasure" class="go full sw-only" disabled>▶ Medir (sweep)</button>
       <div class="hint sw-only">O sweep acha o atraso sozinho, pelo pico do impulso, e mostra o resultado acima.</div>
+      <label class="f pn-only" id="genLbl">Nível do sinal</label>
+      <div class="row pn-only" role="group" aria-labelledby="genLbl"><button id="genDn" type="button" aria-label="Diminuir o nível em 1 dB" title="−1 dB (tecla −) · Shift + clique: −5 dB">−</button><output id="genV" style="flex:1;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums">−12 dB</output><button id="genUp" type="button" aria-label="Aumentar o nível em 1 dB" title="+1 dB (tecla +) · Shift + clique: +5 dB">+</button></div>
       <button id="btnPink" class="go full pn-only" disabled><svg class="ic" aria-hidden="true"><use href="#i-speaker"/></svg>Ligar ruído rosa</button>
       <button id="btnReset" class="full pn-only" disabled title="Recomeça a média para ver logo o efeito de um ajuste (V)">Recomeçar média</button>
       <input type="file" id="musicIn" accept="audio/*" hidden>
@@ -615,8 +617,8 @@
 </div>
 <input type="file" id="fileIn"accept=".txt,.csv,.frd,.cal" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="dsp.js?v=1.28.0"></script>
-<script src="app.js?v=1.28.0"></script>
-<script src="xover.js?v=1.28.0"></script>
+<script src="dsp.js?v=1.29.0"></script>
+<script src="app.js?v=1.29.0"></script>
+<script src="xover.js?v=1.29.0"></script>
 </body>
 </html>

@@ -42,6 +42,11 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
 - Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
 
+## Novidades da versão 1.29.0
+
+- **Nível do ruído rosa ao lado do botão de ligar**: os botões **−** e **+** mudam o nível em 1 dB (com Shift, 5 dB), com o ruído tocando ou não. As teclas **+** e **−** fazem o mesmo. Vale também para arquivo de música.
+- É o mesmo valor do *Nível de saída* da placa: muda também o nível do próximo sweep e do cabo de loopback.
+
 ## Novidades da versão 1.28.0
 
 - **Novo nome**: o AutoEQ Meter agora se chama **TargetTune**. Os cálculos e as funções são os mesmos.
@@ -150,6 +155,7 @@ Aparece no gráfico, ao vivo e na medição ativa, com as faixas ruins, uma faix
 | P | retém os picos do RTA | X | mostra o alvo |
 | Z | próxima medição | 1 a 8 | troca o gráfico de baixo |
 | ? | abre a ajuda | Esc | fecha painéis e solta o cursor |
+| + e − | nível do ruído rosa ou da música, ±1 dB | | |
 
 Os atalhos podem ser desligados no painel *Como ler*.
 
@@ -164,7 +170,7 @@ Os atalhos podem ser desligados no painel *Como ler*.
    - Com referência **interna**, a barra R mostra o sinal digital do próprio app, que só aparece quando ele toca algo. Com **cabo (loopback)**, mostra o que chega na entrada de referência.
 2. **Medição**:
    - *Sweep* (aba **Sweep**, botão **▶ Medir (sweep)**): varredura logarítmica de 15 Hz a 22 kHz, com média de N repetições. Gera a resposta ao impulso, aplica a janela (125/500 ms) e calcula a resposta em frequência. É o método do REW.
-   - *Ruído rosa (tempo real)*: escolha a aba **Ruído rosa** e use o botão **Ligar / Desligar ruído rosa**. Com ele ligado, o gráfico de cima mostra a resposta em tempo real (selo vermelho *TEMPO REAL*, com atraso e coerência média; a curva fica mais apagada onde a coerência é baixa) e o de baixo mostra coerência ou RTA, como no OSM. O botão *Capturar* salva a curva atual como medição.
+   - *Ruído rosa (tempo real)*: escolha a aba **Ruído rosa** e use o botão **Ligar / Desligar ruído rosa**. Com ele ligado, o gráfico de cima mostra a resposta em tempo real (selo vermelho *TEMPO REAL*, com atraso e coerência média; a curva fica mais apagada onde a coerência é baixa) e o de baixo mostra coerência ou RTA, como no OSM. O botão *Capturar* salva a curva atual como medição. Os botões **−** e **+** em *Nível do sinal* mudam o nível em 1 dB (com Shift, 5 dB), com o ruído tocando ou não. É o mesmo valor do *Nível de saída* da placa, então vale também para o sweep.
    - *Checar níveis* (como o *Check levels* do REW): grava 1 s de silêncio e toca um sweep curto no mesmo nível e canal da medição. Mostra o pico (ideal entre -20 e -6 dBFS), o ruído de fundo e a relação sinal/ruído, avisa sobre saturação, microfone sem sinal ou som que não chega, e sugere quantos dB subir ou baixar. No modo Vias, o botão 🎚 de cada via faz a checagem com a faixa de sweep daquela via.
    - *Gráfico Impulso*: sobrepõe as medições visíveis no mesmo eixo de tempo. Cada uma tem uma linha no seu atraso (primeira chegada do som), com o valor e a diferença em ms e cm para a medição ativa. Clique no gráfico para alternar entre o zoom no pico e a janela inteira.
    - *Delay finder*: toca ruído rosa por cerca de 2 s e acha o atraso entre a referência e o microfone. No tempo real, alinha a curva na hora. O campo *Atraso (ms)* aceita um valor digitado (vazio = automático). Com referência interna, o valor inclui a latência da placa: compare caixas pela diferença entre os atrasos.
