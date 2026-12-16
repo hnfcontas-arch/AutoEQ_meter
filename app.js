@@ -81,7 +81,7 @@
 
   // ---------------- Utilidades ----------------
   const toast = msg => { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2600); };
-  const setStatus = s => $('status').textContent = s;
+  const setStatus = s => { $('status').textContent = s; $('status').title = s; };
   const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`; // ícones do sprite em index.html
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const download = (name, text) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
@@ -986,33 +986,38 @@
   const concat = arr => { const n = arr.reduce((s, x) => s + x.length, 0), o = new Float64Array(n); let k = 0; for (const x of arr) { o.set(x, k); k += x.length; } return o; };
 
   // --- Sweep ---
-  const POST = 2.0; // s gravados após o sweep (cauda + região de ruído usada no cálculo de SNR)
+  const POST = 2.0, POST_MAX = 7; // s gravados após o sweep (cauda + região de ruído usada no cálculo de SNR); em sala muito viva, grava até a cauda sumir
   function processSweep({ recs, fs, T, peakIn, name, device, processing, f1 = 15, f2: f2in = 22000 }) {
     const n = Math.min(...recs.map(r => Math.min(r.y.length, r.x.length)));
     const f2 = Math.min(f2in, fs * 0.48), irs = [], pks = [];
     for (const r of recs) { const ir = D.deconvolve(r.y.subarray(0, n), r.x.subarray(0, n), fs, f1, f2); irs.push(ir); pks.push(D.arrivalIndex(ir, fs)); }
     const ir = new Float64Array(irs[0].length); for (const x of irs) for (let i = 0; i < ir.length; i++) ir[i] += x[i] / irs.length;
     const L = num('winL') || 125, R = num('winR') || 500;
+    // quanto foi gravado depois do fim do sweep (pela referência), na menor das repetições: define onde ler o ruído e até onde vai a cauda
+    const post = Math.min(...recs.map((r, j) => { let mx = 0, e = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(r.x[i])); for (let i = n - 1; i > 0; i--) if (Math.abs(r.x[i]) > mx * 0.1) { e = i; break; } return (n - e - pks[j]) / fs; }));
     const w = D.windowIR(ir, fs, L, R), db = D.irToResponse(w.ir, fs, G);
-    const q = D.analyzeSweep({ ir, irs: irs.length > 1 ? irs : null, pks, pk: w.peakIndex, fs, T, f1, f2, winL: L, winR: R, peakIn });
+    const q = D.analyzeSweep({ ir, irs: irs.length > 1 ? irs : null, pks, pk: w.peakIndex, fs, T, f1, f2, winL: L, winR: R, peakIn, post });
     q.processing = processing;
     const cx = D.fdwResponse(ir, w.peakIndex, fs, 8, G); // magnitude + fase (janela dependente da frequência), p/ crossover
     return { name, db, source: 'mic', fs, ir: w.ir, irLeft: Math.round(L * fs / 1000), delayMs: w.delayMs, q, device, cx: { re: cx.re, im: cx.im, pk: w.peakIndex }, band: [f1, f2] };
   }
+  const lastSec = (blocks, n) => { let k = blocks.length, c = 0; while (k > 0 && c < n) c += blocks[--k].length; return concat(blocks.slice(k)); }; // últimos n valores gravados (arredondado para cima em blocos)
   async function recordSweeps({ f1 = 15, f2 = 22000, out = 'lr', label = '' } = {}) {
     stopLive();
     const a = st.audio, fs = a.fs, T = +val('sweepLen'), reps = +val('reps');
     const sw = D.logSweep(fs, T, f1, f2);
     const buf = a.ctx.createBuffer(1, sw.length, fs); buf.copyToChannel(sw, 0);
     const prevRoute = a.route; routeOut(out); lockAudio(true);
-    const recs = []; let clip = -120; vuReset(a);
+    const recs = []; let clip = -120, tail = POST; vuReset(a);
     try {
     for (let r = 0; r < reps; r++) {
       setStatus(`Medindo ${label}… sweep ${r + 1}/${reps} — silêncio, por favor`);
       a.rec = { mic: [], ref: [] }; a.peakHold = -120;
       const s = a.ctx.createBufferSource(); s.buffer = buf; s.connect(a.out);
       s.start(a.ctx.currentTime + 0.35);
-      await sleep((T + 0.35 + POST) * 1000);
+      await sleep((T + 0.35 + tail) * 1000);
+      // 1º sweep: se a sala ainda está soando, continua gravando até a cauda sumir no ruído; as repetições usam o mesmo tempo
+      while (!r && tail < POST_MAX && a.rec && D.tailFalling(lastSec(a.rec.mic, fs * 0.9), fs)) { setStatus(`Medindo ${label}… gravando o resto da reverberação`); await sleep(500); tail += 0.5; }
       const rec = a.rec; a.rec = null; clip = Math.max(clip, a.peakHold);
       recs.push({ y: concat(rec.mic), x: concat(rec.ref) });
     }
@@ -1188,10 +1193,11 @@
     if (val('tFit') && !optimizeOnly && !applyFit(m)) toast($('fitInfo').textContent + ' Usei o alvo que já estava na tela.');
     const target = computeTarget(m), sm = D.smooth(measDb(m), smoothArg(val('smEq')), G);
     const t0 = performance.now();
+    s.boostFrom = D.naturalLow(sm, target, G); // não força o sub abaixo do que ele reproduz
     const r = D.autoEQ(sm, target, s, G);
     st.filters = pa2Round([...manual, ...r.filters].sort((a, b) => a.fc - b.fc)); st.range = r.range; st.eqBasis = basis; st.eqFor = m.id;
     renderTable(); redraw(); save();
-    setStatus(`Auto-EQ: ${r.filters.length} filtro(s) em ${(performance.now() - t0).toFixed(0)} ms · faixa ${fmtHz(r.range[0])}–${fmtHz(r.range[1])} Hz · índice de qualidade ${qa.score}/100`);
+    setStatus(`Auto-EQ: ${r.filters.length} filtro(s) em ${(performance.now() - t0).toFixed(0)} ms · faixa ${fmtHz(r.range[0])}–${fmtHz(r.range[1])} Hz`);
     drawBottom();
   }
   function rms(m) {
@@ -1208,7 +1214,11 @@
     const vg = (v, d) => menos(+v.toFixed(d)).replace('.', ','), temEq = st.filters.some(f => f.enabled !== false);
     $('kBefore').textContent = r ? vg(r[0], 2) : '—';
     $('kArrow').hidden = !(r && temEq); $('kAfter').textContent = r && temEq ? vg(r[1], 2) : '';
-    const dl = r && temEq ? r[1] - r[0] : null;
+    // com média de posições, o número que importa é o das posições, não o da curva média (que esconde as diferenças entre elas)
+    const pr = r && temEq && am0.posIds && st.eqFor === am0.id ? posRows(am0).filter(x => x.role === 'ajuste') : [], md = k => pr.reduce((s, x) => s + x[k], 0) / pr.length;
+    if (pr.length > 1) { $('kBefore').textContent = vg(md('before'), 2); $('kAfter').textContent = vg(md('after'), 2); }
+    $('kLab').textContent = pr.length > 1 ? `Desvio do alvo, média de ${pr.length} posições` : 'Desvio do alvo (RMS)';
+    const dl = pr.length > 1 ? md('after') - md('before') : r && temEq ? r[1] - r[0] : null;
     $('kDelta').textContent = dl === null ? '' : (dl <= 0 ? '▼ ' : '▲ ') + vg(Math.abs(dl), 2); $('kDelta').className = 'delta' + (dl === null ? '' : dl <= 0 ? ' good' : ' bad');
     $('kDelta').setAttribute('aria-label', dl === null ? '' : `${dl <= 0 ? 'melhora de' : 'piora de'} ${vg(Math.abs(dl), 2)} dB`);
     $('kPre').textContent = st.filters.length ? vg(preamp(), 1) : '—';
@@ -1216,7 +1226,7 @@
     if (am0 && tl > 0) { const t = D.targetShape(targetOpts(), G), lv = num('tLevel'), sm = D.smooth(measDb(am0), smoothArg(val('smEq')), G), eq = D.eqDb(st.filters, +val('eqFs'), G), [a, b] = st.range ? idxRange(...st.range) : idxRange(num('fLo'), num('fHi'));
       const pct = e => { let c = 0; for (let i = a; i <= b; i++) if (Math.abs(sm[i] + (e ? eq[i] : 0) - t[i] - lv) <= tl) c++; return Math.round(c / (b - a + 1) * 100); };
       if (b > a) tolTxt = ` · dentro de ±${vg(tl, 1)} dB: ${pct(false)}%${temEq ? ` → ${pct(true)}%` : ''}${st.range ? '' : ` (${fmtHz(num('fLo'))}–${fmtHz(num('fHi'))} Hz)`}`; }
-    $('kTol').textContent = tolTxt;
+    $('kTol').textContent = (pr.length > 1 ? ` · na curva média ${vg(r[0], 1)} → ${vg(r[1], 1)} dB` : '') + tolTxt; $('kTol').parentNode.title = $('kTol').parentNode.textContent;
     $('kRange').textContent = st.range ? `${fmtHz(st.range[0])}–${fmtHz(st.range[1])} Hz`.replace(/\./g, ',') : 'definida pelo Auto-EQ';
     const am = activeMeas(), qa = quality(am); $('kQ').textContent = qa ? qa.score : '—'; $('kQ').style.color = qa ? scoreColor(qa.score) : ''; $('kQname').textContent = am ? am.name : 'nenhuma medição ativa';
     const n = st.filters.length, nOn = st.filters.filter(f => f.enabled !== false).length; $('kCount').textContent = n ? `${nOn} de ${n} ligados` : 'nenhum';
@@ -1225,25 +1235,29 @@
     $('kMode').style.color = st.filters.length && !['flat', 'app'].includes(st.eqBasis) ? 'var(--warn)' : ''; $('kMode').title = $('kMode').textContent;
     renderPosReport();
   }
-  // Efeito previsto do EQ em cada posição: as que entraram na média (ajuste) e as outras visíveis (validação)
-  function renderPosReport() {
-    const P = $('posReport'); if (!P) return;
-    const m = st.meas.find(x => x.id === st.eqFor) || activeMeas(); // a medição para a qual o EQ foi calculado
-    if (!m || !st.filters.length || !st.range) { P.innerHTML = ''; return; }
+  function posRows(m) {
     const ids = m.posIds || [], list = [];
     for (const id of ids) { const x = st.meas.find(v => v.id === id); if (x) list.push({ x, role: 'ajuste' }); }
-    for (const x of st.meas) if (x.visible && x !== m && !ids.includes(x.id) && !x.posIds) list.push({ x, role: 'validação' });
-    if (!list.length) { P.innerHTML = '<div class="hint">Efeito por posição: meça mais de uma posição (e faça a média) para ver quem melhora e quem piora com este EQ.</div>'; return; }
+    for (const x of st.meas) if (x.visible && x !== m && !ids.includes(x.id) && !x.posIds && x.xoWay === undefined) list.push({ x, role: 'validação' }); // uma via sozinha não é uma posição
+    if (!list.length || !st.range) return [];
     const shape = D.targetShape(targetOpts(), G), eq = D.eqDb(st.filters, +val('eqFs'), G), [a, b] = idxRange(st.range[0], st.range[1]), sv = smoothArg(val('smEq'));
-    const rep = D.positionReport(list.map(({ x, role }) => ({ name: x.name, role, db: D.smooth(measDb(x), sv, G) })), eq, shape, a, b, G);
+    return D.positionReport(list.map(({ x, role }) => ({ name: x.name, role, db: D.smooth(measDb(x), sv, G) })), eq, shape, a, b, G);
+  }
+  // Efeito previsto do EQ em cada posição: as que entraram na média (ajuste) e as outras visíveis (validação)
+  function renderPosReport() {
+    const P = $('posReport'); if (!P) return; const aberto = !!P.querySelector('details[open]');
+    const m = st.meas.find(x => x.id === st.eqFor) || activeMeas(); // a medição para a qual o EQ foi calculado
+    if (!m || !st.filters.length || !st.range) { P.innerHTML = ''; return; }
+    const rep = posRows(m); if (!rep.length) { P.innerHTML = '<div class="hint" style="padding:4px 12px">Efeito por posição: meça mais de uma posição (e faça a média) para ver quem melhora e quem piora com este EQ.</div>'; return; }
     const bad = rep.filter(r => r.delta > 0.5), local = rep.filter(r => r.delta <= 0.5 && r.worseAt && r.worseAt.db > 3);
-    P.innerHTML = `<div class="hint"><b>Efeito previsto por posição</b> do EQ calculado para "${m.name}" (erro RMS em relação ao alvo, ${fmtHz(st.range[0])}–${fmtHz(st.range[1])} Hz, descontado o nível de cada posição; é previsão, não medição)</div>
+    const nBom = rep.filter(r => r.delta < -0.5).length, nIgual = rep.length - nBom - bad.length;
+    P.innerHTML = `<details class="posrep" ${aberto ? 'open' : ''}><summary>Efeito por posição: ${[nBom && `melhora em ${nBom}`, nIgual && `muda pouco em ${nIgual}`, bad.length && `<b style="color:var(--bad)">piora em ${bad.length}</b>`].filter(Boolean).join(' · ')}</summary><section><div class="hint"><b>Efeito previsto por posição</b> do EQ calculado para "${m.name}" (erro RMS em relação ao alvo, ${fmtHz(st.range[0])}–${fmtHz(st.range[1])} Hz, descontado o nível de cada posição; é previsão, não medição)</div>
       <table style="width:auto"><thead><tr><th style="text-align:left;min-width:220px">Posição</th><th>Uso</th><th>Antes</th><th>Depois</th><th>Δ</th><th style="text-align:left">Observação</th></tr></thead><tbody>${rep.map(r => `<tr>
       <td style="text-align:left">${r.name}</td><td>${r.role}</td><td>${r.before.toFixed(2)} dB</td><td>${r.after.toFixed(2)} dB</td>
       <td style="color:${r.delta > 0.5 ? 'var(--bad)' : r.delta < -0.5 ? 'var(--ok)' : 'inherit'}"><b>${r.delta > 0 ? '+' : ''}${r.delta.toFixed(2)}</b></td>
       <td style="text-align:left">${r.delta > 0.5 ? '<b style="color:var(--bad)">piora no geral</b>' : r.delta < -0.5 ? 'melhora no geral' : 'pouca mudança'}${r.worseAt ? ` · piora até ${r.worseAt.db.toFixed(1)} dB perto de ${fmtHz(r.worseAt.f)} Hz` : ''}</td></tr>`).join('')}</tbody></table>
       ${local.length && !bad.length ? `<div class="hint">As posições melhoram no geral, mas pioram mais de 3 dB em frequências isoladas (veja a coluna Observação): são ressonâncias que mudam de lugar entre as posições. Se incomodar, reduza o ganho ou alargue o filtro perto dessas frequências.</div>` : ''}
-      ${bad.length ? `<div class="hint" style="color:var(--warn)">⚠ O EQ piora no geral: ${bad.map(r => r.name).join(', ')}. Opções: menos filtros ou filtros mais largos nessa região, reduzir o ganho do filtro perto da frequência indicada, ou mudar a caixa/o ouvinte de lugar. Um EQ não corrige cancelamentos que mudam de posição para posição.</div>` : ''}`;
+      ${bad.length ? `<div class="hint" style="color:var(--warn)">⚠ O EQ piora no geral: ${bad.map(r => r.name).join(', ')}. Opções: menos filtros ou filtros mais largos nessa região, reduzir o ganho do filtro perto da frequência indicada, ou mudar a caixa/o ouvinte de lugar. Um EQ não corrige cancelamentos que mudam de posição para posição.</div>` : ''}</section></details>`;
   }
 
   // A11: com o perfil PA2, os filtros ficam nos valores que o processador aceita (o que está na tela = o que vai na folha)
@@ -1499,12 +1513,14 @@
     ['Q', 'compara com a medição ativa'], ['P', 'retém os picos do RTA'], ['X', 'mostra ou esconde o alvo'], ['Z', 'passa para a próxima medição'], ['1 a 8', 'troca o gráfico de baixo'], ['Ctrl + clique', 'fixa o cursor e mostra a diferença'], ['Esc', 'fecha painéis e solta o cursor fixo'], ['?', 'abre esta ajuda']];
   function renderHelp() { $('helpBody').innerHTML = ['top', st.lower].map(k => `<h3>${LER[k][0]}</h3><p>${LER[k][1]}</p>`).join('') + '<div class="hint">Troque a aba do gráfico de baixo para ler sobre os outros.</div>'; $('helpKeys').innerHTML = KEYS.map(([k, t]) => `<div><kbd>${k}</kbd> ${t}</div>`).join(''); }
   function showHelp(on) { $('helpPop').hidden = !on; $('btnHelp').setAttribute('aria-expanded', on); if (on) { renderHelp(); $('helpClose').focus(); } }
+  function footOpen(on) { document.body.classList.toggle('footopen', on); $('btnFoot').setAttribute('aria-expanded', on); redraw(); const b = [...document.querySelectorAll('[data-foot]')].find(x => x.offsetParent); if (b) b.focus(); }
+  document.querySelector('footer').addEventListener('click', e => { if (e.target.closest('[data-foot]')) footOpen(!document.body.classList.contains('footopen')); });
   $('btnHelp').onclick = () => showHelp($('helpPop').hidden);
   $('helpClose').onclick = () => { showHelp(false); $('btnHelp').focus(); };
   $('keysOn').addEventListener('change', save);
   const flip = id => { $(id).checked = !$(id).checked; $(id).dispatchEvent(new Event('change', { bubbles: true })); };
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { if (!$('helpPop').hidden) { showHelp(false); $('btnHelp').focus(); } else if (st.lockF) { st.lockF = null; placeLock(); } return; }
+    if (e.key === 'Escape') { if (!$('helpPop').hidden) { showHelp(false); $('btnHelp').focus(); } else if (st.lockF) { st.lockF = null; placeLock(); } else if (document.body.classList.contains('footopen')) footOpen(false); return; }
     if (st.mode === 'xover' || !val('keysOn') || e.ctrlKey || e.metaKey || e.altKey || e.repeat && !',.'.includes(e.key)) return;
     const t = e.target; if (t.closest && t.closest('input:not([type=checkbox]), select, textarea, [contenteditable]')) return;
     if (e.key === ' ' && t.closest && t.closest('button, summary, a, input, [role=dialog]')) return; // espaço continua acionando o controle em foco
@@ -1634,6 +1650,21 @@
   };
   const ui = (() => { try { return JSON.parse(localStorage.getItem('aeqm.ui')) || {}; } catch { return {}; } })();
   ui.open ||= {};
+  // Básico: só o necessário para medir e corrigir. Avançado: tudo. Os valores escondidos continuam valendo, por isso a contagem dos alterados.
+  const ADV = ['srSel', 'reps', 'winL', 'fftPow', 'magAvg', 'cohAlertOn', 'cohBlank', 'refGate', 'dlyTrack', 'ovNames', 'ovLevel', 'avgType', 'tFit', 'tFitAll', 'tTol', 'lfCut', 'hfCut', 'lfRiseS', 'hfFall', 'btnHouse',
+    'overallBoost', 'maxCut', 'flat', 'smEq', 'eqFs', 'narrow', 'varyQ', 'allowLS', 'allowHS', 'cross', 'useW', 'noNull', 'btnOpt', 'exCam', 'exBq', 'exResp', 'exPred', 'sec-smaart', 'sec-crit', 'sec-check'];
+  ADV.forEach(id => { let e = $(id); if (e.closest('label.chk')) e = e.closest('label.chk'); else if (e.parentNode.classList.contains('row')) e = e.parentNode; e.classList.add('adv'); const p = e.previousElementSibling; if (p && p.matches('label.f') && !e.matches('details, button, label')) p.classList.add('adv'); });
+  function advCount() {
+    let n = 0; document.querySelectorAll('#steps .adv input, #steps input.adv, #steps .adv select, #steps select.adv').forEach(e => { if (e.closest('#xoSetup') || e.closest('#sec-smaart, #sec-check')) return;
+      const P = curProc(); if (P && ((e.id === 'maxCut' && +e.value === -P.peqGain) || (e.id === 'eqFs' && +e.value === P.fs))) return; // limite do processador, não escolha do usuário
+      if (e.type === 'checkbox') n += e.checked !== e.defaultChecked; else if (e.tagName === 'SELECT') { const d = [...e.options].find(o => o.defaultSelected) || e.options[0]; n += !!d && e.value !== d.value; } else n += e.value !== e.defaultValue; });
+    return n + (st.mode === 'xover' && window.XO && XO.advChanged ? XO.advChanged() : 0);
+  }
+  function syncAdv() {
+    const on = !!ui.adv; document.body.classList.toggle('basic', !on); $('advTabs').querySelectorAll('button').forEach(b => { const x = (b.dataset.adv === '1') === on; b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
+    const n = on ? 0 : advCount(); $('advNote').hidden = !n; $('advNote').textContent = n === 1 ? '1 ajuste avançado está fora do padrão e continua valendo.' : `${n} ajustes avançados estão fora do padrão e continuam valendo.`;
+  }
+  $('advTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; ui.adv = b.dataset.adv === '1'; saveUi(); syncAdv(); };
   const saveUi = () => { try { localStorage.setItem('aeqm.ui', JSON.stringify(ui)); } catch {} };
   let exportedAt = 0;
   function buildSteps(mode) {
@@ -1662,15 +1693,17 @@
     } else {
       const X = window.XO && XO.getState(), xo = X && X.xo, res = X && X.res;
       if (id === 'equip') { const e = equip(); if (xo) e.sum = `${xo.nWays} vias · ` + e.sum; return e; }
-      if (id === 'vias' && xo) { const n = xo.ways.filter(w => w.measId && st.meas.some(m => m.id === w.measId)).length; return { state: n === xo.ways.length ? 'ok' : 'todo', sum: `${n} de ${xo.ways.length} vias medidas` }; }
+      if (id === 'vias' && xo) { const n = xo.ways.filter(w => w.measId && st.meas.some(m => m.id === w.measId)).length; const np = Math.max(1, +xo.nPos || 1), ok = Array.from({ length: np }, (_, p) => xo.ways.every(w => st.meas.some(m => m.id === (p ? (w.extra || [])[p - 1] : w.measId)))).filter(Boolean).length;
+        return { state: n < xo.ways.length ? 'todo' : ok < np ? 'warn' : 'ok', sum: np > 1 ? `${ok} de ${np} posições completas` : `${n} de ${xo.ways.length} vias medidas` }; }
       if (id === 'calc') { if (!res) return { state: 'todo', sum: 'ainda não calculado' }; const np = (res.problems || []).length;
-        return { state: np ? 'warn' : 'ok', sum: `planura prevista ±${res.flatness.toFixed(1).replace('.', ',')} dB` + (np ? ` · ${plural(np, 'aviso', 'avisos')}` : '') }; }
+        return { state: np ? 'warn' : 'ok', sum: `planura prevista ±${(res.multi ? res.multi.media : res.flatness).toFixed(1).replace('.', ',')} dB` + (np ? ` · ${plural(np, 'aviso', 'avisos')}` : '') }; }
       if (id === 'apoio') return { state: '', sum: plural(st.meas.length, 'medição', 'medições') };
     }
     return { state: 'todo', sum: '' };
   }
   const STATE_TXT = { ok: 'pronto', warn: 'atenção', todo: 'pendente' };
   function updateSteps() {
+    syncAdv();
     $('steps').querySelectorAll('.step').forEach((d, k) => {
       const { state, sum } = stepInfo(st.mode === 'xover' ? 'xover' : 'room', d.dataset.step), num = d.querySelector('.stepnum');
       if (!num.classList.contains('extra')) { num.className = 'stepnum' + (state === 'ok' || state === 'warn' ? ' ' + state : ''); num.innerHTML = state === 'ok' ? ic('check') : state === 'warn' ? '!' : String(k + 1); }

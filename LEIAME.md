@@ -42,6 +42,26 @@ Dois gráficos, um embaixo do outro, no mesmo eixo de frequência:
   - Têm fase: medições por sweep, capturas do ruído rosa feitas a partir desta versão e arquivos importados com coluna de fase. Arquivos só de magnitude e médias de posições não têm fase, e o gráfico diz isso em vez de inventar uma.
 - Abas do gráfico de baixo: Fase, Impulso, RTA, Espectrograma, Coerência, Comparar, Filtros e Qualidade. O botão **Como ler** explica a aba aberta e lista os atalhos.
 
+## Novidades da versão 1.31.0
+- **Crossover com várias posições do microfone** (modo Vias, passo 2, até 5). Meça todas as vias na posição 1, clique em **+**, mude o microfone e repita. O app escolhe o corte, o delay e a polaridade que melhor servem a todas as posições e mostra quanto a soma perde em cada uma. Em salas simuladas muito reverberantes, a perda média em lugares não medidos caiu de cerca de 1,2–1,4 dB (uma posição) para 0,6–0,7 dB (três).
+- Com uma posição só, o cálculo é o mesmo de antes, e o app avisa que o ajuste vale só para aquele ponto.
+- **EQ sem filtros que brigam entre si.** O Auto-EQ não deixa mais um reforço a menos de 1/4 de oitava de um corte. Usa menos filtros, com resultado praticamente igual fora dos pontos medidos. O mesmo vale para o EQ de cada via.
+- **Resultado do EQ por posição.** Com a média de várias posições, o número em destaque é o desvio médio **nas posições**. O da curva média, que parecia melhor do que a realidade, aparece abaixo.
+- **Básico e Avançado.** O botão no alto do painel mostra só os ajustes essenciais ou todos. No Básico, os avançados continuam valendo, e o app avisa se algum está fora do padrão.
+
+## Novidades da versão 1.30.0
+- **Quadro do resultado do crossover refeito.** Primeiro o resumo, depois os avisos (clique para ler cada um), os pontos de corte e o que programar em cada via. Cada valor traz logo abaixo **o motivo da sugestão**, calculado no seu caso: por exemplo, quanto a soma perderia sem aquele delay. Os motivos também saem na folha exportada.
+- **Proteção do sub.** O EQ não reforça mais abaixo do que a caixa responde, nem no crossover nem no Auto-EQ de sala. No passo 1 do modo Vias há o campo **Proteção em graves**: informe a sintonia do duto, ou o passa-altas do fabricante, e ele entra na fase e na soma previstas. Com a sintonia, o app usa um passa-altas 10% abaixo dela.
+- **Filtro Butterworth de 18 dB/oitava corrigido.** Atenuava 7,8 dB no corte, em vez de 3 dB. **Se você usou BW18 no crossover ou como proteção ao medir, calcule de novo.**
+- **Salas muito reverberantes.** A reverberação longa não é mais confundida com ruído de fundo. Nessas salas, a gravação de cada sweep dura até 5 s a mais.
+- **Cancelamentos.** Vales largos, causados por paredes, também são reconhecidos e não são reforçados. Reforços usam Q de no máximo 2.
+- **Resultado do crossover mais seguro de ler.** O selo só diz *Pronto para programar e verificar* quando não há pendência. Os avisos se dividem em *A resolver* e *Para saber*. **Verificar** e a folha do processador ficam logo abaixo deles.
+- **Verificar não reprova mais ajuste certo em sala viva.** A medição final e a previsão agora usam a mesma janela de tempo.
+- **Alvo no gráfico do crossover.** A linha tracejada mostra o alvo usado no cálculo. Antes, mostrava sempre a curva da aba Sala.
+- Cada via aparece com o nome, a nota e o botão *Medir* inteiros, e a mensagem do topo usa até duas linhas.
+- **Ver todos os filtros.** O botão no quadro de baixo (no modo Vias, **Ver todas as vias**) esconde o gráfico de fase e mostra a tabela inteira, com a curva de resposta ainda à vista. Esc volta ao normal. O efeito por posição virou uma linha de resumo: clique para abrir.
+- Medições já salvas mantêm o ruído e o RT60 calculados na versão antiga: em sala reverberante, meça de novo. Clique em **Calcular** para atualizar resultados salvos.
+
 ## Novidades da versão 1.29.0
 
 - **Nível do ruído rosa ao lado do botão de ligar**: os botões **−** e **+** mudam o nível em 1 dB (com Shift, 5 dB), com o ruído tocando ou não. As teclas **+** e **−** fazem o mesmo. Vale também para arquivo de música.
@@ -272,7 +292,8 @@ Botão **Vias / Crossover** no topo. O app faz tudo: mede cada via, calcula e ex
    - Também dá para usar uma medição já feita (lista "usar…"), desde que feita com sweep neste app.
    - **Picos do impulso (informativo)**: assim que duas vias são medidas, o app mostra em que momento fica o pico de cada uma. **Isso não é o delay a aplicar**: vias de faixas diferentes têm o pico em tempos diferentes mesmo alinhadas (os filtros atrasam mais os graves). O delay sai em Calcular.
 3. **Calcular** (passo 3): o app testa frequências de corte, inclinações (LR24, LR48, BW24, LR12), delay e polaridade de cada par de vias, buscando a soma mais coerente (fases sobrepostas no corte), depois ajusta o ganho e um EQ paramétrico por via. Resultado no rodapé: passa-altas, passa-baixas, ganho, **delay (ms e cm)**, **polaridade** e EQ de cada via. Pode **fixar** um corte/inclinação e recalcular. A caixa **Atrasos a aplicar** diz quanto atrasar cada via, com o nome do menu do PA2 (ex.: *MID DELAY ON · LENGTH 0,10 ms*). O delay é o que deixa as fases das vias iguais em toda a faixa de sobreposição (1/3 a 3× o corte). Quando há duas soluções quase iguais (por exemplo, a meio ciclo de distância), o app escolhe a que iguala o atraso de grupo das vias no corte, e não a do pico do impulso. Se o modelo de um médio ou agudo não foi informado, o passa-altas dele aparece como **⚠ provisório**, e a folha exportada começa com um aviso: não programe um corte abaixo da proteção que já existe até confirmar o limite do fabricante. Clique no gráfico de baixo para alternar entre a fase e o **impulso das vias**, que mostra a chegada de cada uma (linha cheia) e onde ela fica depois do delay (tracejada).
-4. **Verificar**: digite os valores no DSP, ligue todas as vias e clique em "medir sistema completo". O app compara a soma medida com a prevista e diz se o alinhamento foi aplicado (dica de teste: inverter a polaridade de uma via deve abrir um vale profundo no corte).
+   - **Mais de uma posição** (recomendado: 3): no passo 2, clique em **+** depois de medir todas as vias, mude o microfone 30 a 60 cm ou para outro lugar da plateia, e meça todas de novo. Não mexa em volumes nem no DSP. O sweep de controle vale para cada posição.
+4. **Verificar**: ponha o microfone na posição 1, digite os valores no DSP, ligue todas as vias e clique em "medir sistema completo". O app compara a soma medida com a prevista e diz se o alinhamento foi aplicado (dica de teste: inverter a polaridade de uma via deve abrir um vale profundo no corte).
 5. **Exportar**: relatório .txt (para digitar em qualquer DSP) ou configuração CamillaDSP.
 
 Os gráficos mostram: em cima, a resposta bruta de cada via (tracejada), a resposta após o ajuste e a soma prevista; embaixo, a fase de cada via após o ajuste.
@@ -296,7 +317,7 @@ No modo Vias, o botão **📂** de cada via importa um arquivo texto com **frequ
 - Suaviza a medição (variável: 1/48 oit abaixo de 100 Hz até 1/3 oit acima de 10 kHz).
 - Só equaliza entre o primeiro e o último ponto em que a medição cruza o alvo (vales profundos fora disso não recebem reforço).
 - Coloca filtros um a um no desvio de maior área. Picos recebem cortes e vales recebem reforços, limitados (reforço de Q alto é contido para o decaimento ficar abaixo de ~0,5 s).
-- Otimiza ganho, Q e frequência de todos os filtros juntos (Levenberg–Marquardt). Respeita o reforço total máximo e descarta filtros de ganho irrelevante.
+- Otimiza ganho, Q e frequência de todos os filtros juntos (Levenberg–Marquardt). Respeita o reforço total máximo e descarta filtros de ganho irrelevante. Também descarta o reforço que ficar a menos de 1/4 de oitava de um corte.
 - Dica: corrija com EQ principalmente abaixo de ~300 Hz (modos da sala). Acima disso, prefira o posicionamento e o tratamento acústico.
 
 ## Arquivos

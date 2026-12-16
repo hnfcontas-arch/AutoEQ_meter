@@ -23,6 +23,13 @@
   const SLOPES = { auto: 'Automático (testa LR24, LR48, BW24, LR12)', LR24: 'Linkwitz-Riley 24 dB/oit', LR48: 'Linkwitz-Riley 48 dB/oit', LR12: 'Linkwitz-Riley 12 dB/oit', BW24: 'Butterworth 24 dB/oit', BW18: 'Butterworth 18 dB/oit', BW12: 'Butterworth 12 dB/oit' };
   const PROT = { none: 'Nenhum', BW12: 'Butterworth 12', LR24: 'Linkwitz-Riley 24', BW18: 'Butterworth 18', BW24: 'Butterworth 24' };
 
+  const LOW = { none: 'Não informado', tune: 'Sintonia do duto (Hz)', hpf: 'Passa-altas do fabricante (Hz)', sealed: 'Caixa selada (sem duto)' };
+  // passa-altas de proteção da via mais grave: o do fabricante, ou 10 % abaixo da sintonia do duto
+  function lowGuard(w) {
+    const L = w.low || {}; if (!(+L.fc > 0) || (L.mode !== 'tune' && L.mode !== 'hpf')) return null;
+    const ok = proc() && proc().slopes && proc().slopes.length ? proc().slopes : ['BW24'];
+    return { type: ['BW24', 'LR24', 'BW18', 'BW12'].find(t => ok.includes(t)) || ok[0], fc: L.mode === 'tune' ? Math.round(+L.fc * 9) / 10 : +L.fc };
+  }
   // ---------------- Estado ----------------
   function makeWay(kind, nWays) {
     const k = KINDS[kind];
@@ -32,6 +39,12 @@
   const XO_DEFAULT = () => ({ env: 'casa', nWays: 3, side: 'Esquerdo', slopes: 'auto', delayRange: 5, allowInvert: true, peqMax: 4, maxBoost: 3, ways: LAYOUT[3].map(k => makeWay(k, 3)), fixed: [], verifyId: null });
   let xo = load() || XO_DEFAULT();
   let res = null, sessionId = null, busy = false;
+  // Posições do microfone: a 1 usa w.measId (como sempre foi); as outras ficam em w.extra. cur = posição aberta no passo 2.
+  const MAX_POS = 5; let cur = 0;
+  const nPos = () => Math.max(1, Math.min(MAX_POS, +xo.nPos || 1)), idOf = (w, p = cur) => p ? (w.extra || [])[p - 1] || null : w.measId;
+  const setId = (w, id, p = cur) => { if (p) { w.extra = (w.extra || []).slice(); while (w.extra.length < p) w.extra.push(null); w.extra[p - 1] = id; } else w.measId = id; };
+  const posDone = p => xo.ways.filter(w => { const m = meas(idOf(w, p)); return m && m.cx; }).length, posFull = p => posDone(p) === xo.ways.length;
+  const ctlOf = p => p ? (xo.ctl || {})[p] : xo.control, flatAll = () => res.multi ? res.multi.media : res.flatness;
   function load() { try { return JSON.parse(localStorage.getItem('aeqm.xo') || 'null'); } catch (e) { return null; } }
   function save() { try { localStorage.setItem('aeqm.xo', JSON.stringify(xo)); } catch (e) { /* ignora */ } }
   document.addEventListener('aeq-audio', () => { sessionId = 'S' + Date.now(); renderSetup(); });
@@ -40,7 +53,7 @@
   const isPA2 = () => !!proc() && proc().id === 'pa2';
   function fitProc() { // ajusta o questionário ao que o processador aceita
     const P = proc(); if (!P || P.roomOnly) return;
-    if (xo.nWays > P.maxWays) { xo.nWays = P.maxWays; xo.ways = makeWays(xo.nWays, xo.layout); xo.fixed = []; xo.verifyId = null; }
+    if (xo.nWays > P.maxWays) { xo.nWays = P.maxWays; xo.ways = makeWays(xo.nWays, xo.layout); xo.fixed = []; xo.verifyId = null; xo.nPos = 1; cur = 0; }
     xo.peqMax = Math.min(xo.peqMax, P.peqMax); xo.delayRange = Math.min(xo.delayRange, P.delayMax); xo.maxBoost = Math.min(xo.maxBoost, P.peqGain);
   }
   document.addEventListener('aeq-proc', () => { res = null; fitProc(); save(); renderSetup(); render(); A.redraw(); });
@@ -69,13 +82,13 @@
       <label class="f">Número de vias</label><select data-k="nWays">${[2, 3, 4].filter(n => !proc() || proc().roomOnly || n <= proc().maxWays).map(n => `<option ${n === xo.nWays ? 'selected' : ''}>${n}</option>`).join('')}</select>
       ${xo.nWays === 3 ? `<label class="f">Composição</label><select data-k="layout">${opt(LAYOUT3, xo.layout || 'gma')}</select>` : ''}
       <label class="f">Lado / canal</label><input data-k="side" value="${xo.side}">
-      <label class="f">Alvo da soma das vias</label><select data-k="xoTarget" title="O objetivo deste modo é integrar as vias. A curva de tonalidade da sala fica para o EQ de sala."><option value="flat" ${xo.xoTarget !== 'room' ? 'selected' : ''}>Plano (recomendado para alinhar vias)</option><option value="room" ${xo.xoTarget === 'room' ? 'selected' : ''}>Usar a curva-alvo da aba Sala</option></select>
-      <label class="f">Inclinação dos filtros</label><select data-k="slopes">${opt(SLOPES, xo.slopes)}</select>
-      <label class="f">Busca de delay (± ms)</label><input data-k="delayRange" type="number" step="1" value="${xo.delayRange}">
-      <label class="f">Filtros de EQ por via</label><input data-k="peqMax" type="number" min="0" max="10" value="${xo.peqMax}">
-      <label class="f">Reforço máx. no EQ (dB)</label><input data-k="maxBoost" type="number" step="0.5" value="${xo.maxBoost}">
-      <label class="chk" title="Passa-baixas e passa-altas com frequência (até ±1/3 oit) e inclinação próprias. Só é usado se a soma prevista final ficar melhor que com cortes iguais."><input type="checkbox" data-k="asym" ${xo.asym !== false ? 'checked' : ''}>Permitir cortes diferentes em cada via</label>
-      <label class="chk"><input type="checkbox" data-k="allowInvert" ${xo.allowInvert ? 'checked' : ''}>Permitir inverter polaridade</label>`;
+      <label class="f adv">Alvo da soma das vias</label><select class="adv" data-k="xoTarget" title="O objetivo deste modo é integrar as vias. A curva de tonalidade da sala fica para o EQ de sala."><option value="flat" ${xo.xoTarget !== 'room' ? 'selected' : ''}>Plano (recomendado para alinhar vias)</option><option value="room" ${xo.xoTarget === 'room' ? 'selected' : ''}>Usar a curva-alvo da aba Sala</option></select>
+      <label class="f adv">Inclinação dos filtros</label><select class="adv" data-k="slopes">${opt(SLOPES, xo.slopes)}</select>
+      <label class="f adv">Busca de delay (± ms)</label><input class="adv" data-k="delayRange" type="number" step="1" value="${xo.delayRange}">
+      <label class="f adv">Filtros de EQ por via</label><input class="adv" data-k="peqMax" type="number" min="0" max="10" value="${xo.peqMax}">
+      <label class="f adv">Reforço máx. no EQ (dB)</label><input class="adv" data-k="maxBoost" type="number" step="0.5" value="${xo.maxBoost}">
+      <label class="chk adv" title="Passa-baixas e passa-altas com frequência (até ±1/3 oit) e inclinação próprias. Só é usado se a soma prevista final ficar melhor que com cortes iguais."><input type="checkbox" data-k="asym" ${xo.asym !== false ? 'checked' : ''}>Permitir cortes diferentes em cada via</label>
+      <label class="chk adv"><input type="checkbox" data-k="allowInvert" ${xo.allowInvert ? 'checked' : ''}>Permitir inverter polaridade</label>`;
     xo.ways.forEach((w, i) => {
       const [lo, hi] = effLimits(w);
       h += `<div class="waycard full" data-w="${i}" style="border-left:3px solid ${A.ink(WAY_COLORS[i])}">
@@ -84,19 +97,20 @@
           <label class="f">Tipo</label><select data-f="kind">${opt(KINDS, w.kind)}</select>
           <label class="f">Faixa segura (Hz)</label><div class="row"><input data-f="safeLo" type="number" value="${w.safeLo}"><input data-f="safeHi" type="number" value="${w.safeHi}"></div>
           <label class="f">Fs do falante (Hz, opc.)</label><input data-f="fsRes" type="number" value="${w.fsRes}" placeholder="ex.: 850">
-          <label class="f">Diâmetro (pol, opc.)</label><input data-f="diam" type="number" step="0.5" value="${w.diam}" placeholder="ex.: 6.5">
-          <label class="f">Sweep começa em (Hz)</label><input data-f="f1" type="number" value="${w.f1}">
+          <label class="f adv">Diâmetro (pol, opc.)</label><input class="adv" data-f="diam" type="number" step="0.5" value="${w.diam}" placeholder="ex.: 6.5">
+          <label class="f adv">Sweep começa em (Hz)</label><input class="adv" data-f="f1" type="number" value="${w.f1}">
           <label class="f">Proteção no DSP ao medir</label><div class="row"><select data-f="prot.type">${opt(PROT, w.prot.type)}</select><input data-f="prot.fc" type="number" value="${w.prot.fc}" placeholder="Hz"></div>
-          <label class="f">Saída de áudio</label><select data-f="out">${outOptions(w.out)}</select>
+          ${i === 0 && (w.kind === 'sub' || w.kind === 'woofer') ? `<label class="f" title="Abaixo da sintonia do duto o cone fica sem carga e pode ser danificado">Proteção em graves</label><div class="row"><select data-f="low.mode" aria-label="Proteção em graves: tipo">${opt(LOW, (w.low && w.low.mode) || 'none')}</select>${w.low && (w.low.mode === 'tune' || w.low.mode === 'hpf') ? `<input data-f="low.fc" type="number" min="10" max="200" value="${w.low.fc || ''}" placeholder="Hz" aria-label="Proteção em graves: frequência">` : ''}</div>` : ''}
+          <label class="f adv">Saída de áudio</label><select class="adv" data-f="out">${outOptions(w.out)}</select>
         </div>
-        <div class="hint">Faixa usada no cálculo: ${A.fmtHz(lo)}–${A.fmtHz(hi)} Hz${+w.fsRes > 0 && (w.kind === 'tweeter' || w.kind === 'mid') ? ' (≥ 2×Fs)' : ''}${+w.diam > 0 && w.kind !== 'tweeter' ? ' (limite por diretividade do cone)' : ''}</div>
+        <div class="hint">Faixa usada no cálculo: ${A.fmtHz(lo)}–${A.fmtHz(hi)} Hz${+w.fsRes > 0 && (w.kind === 'tweeter' || w.kind === 'mid') ? ' (≥ 2×Fs)' : ''}${+w.diam > 0 && w.kind !== 'tweeter' ? ' (limite por diretividade do cone)' : ''}${i === 0 && lowGuard(w) ? ` · passa-altas de proteção: ${A.fmtHz(lowGuard(w).fc)} Hz` : ''}</div>
       </div>`;
     });
     P.innerHTML = h;
     P.querySelectorAll('[data-k]').forEach(e => e.onchange = () => {
       const k = e.dataset.k, v = e.type === 'checkbox' ? e.checked : e.type === 'number' ? +e.value : e.value;
-      if (k === 'nWays') { xo.nWays = +v; xo.ways = makeWays(xo.nWays, xo.layout); xo.fixed = []; xo.verifyId = null; res = null; }
-      else if (k === 'layout') { xo.layout = v; xo.ways = makeWays(3, v); xo.fixed = []; xo.verifyId = null; res = null; }
+      if (k === 'nWays') { xo.nWays = +v; xo.ways = makeWays(xo.nWays, xo.layout); xo.fixed = []; xo.verifyId = null; xo.nPos = 1; cur = 0; res = null; }
+      else if (k === 'layout') { xo.layout = v; xo.ways = makeWays(3, v); xo.fixed = []; xo.verifyId = null; xo.nPos = 1; cur = 0; res = null; }
       else if (k === 'env') { xo.env = v; xo.delayRange = ENV[v].delay; }
       else xo[k] = v;
       if (k === 'xoTarget' || k === 'asym') res = null;
@@ -107,6 +121,7 @@
       card.querySelectorAll('[data-f]').forEach(e => e.onchange = () => {
         const f = e.dataset.f, v = e.type === 'number' ? (e.value === '' ? '' : +e.value) : e.value;
         if (f === 'kind') { const nw = makeWay(v, xo.nWays); Object.assign(w, { kind: v, safeLo: nw.safeLo, safeHi: nw.safeHi, f1: nw.f1, prot: nw.prot, name: w.name || nw.name }); }
+        else if (f.startsWith('low.')) { w.low = { ...(w.low || {}), [f.slice(4)]: v }; res = null; }
         else if (f.startsWith('prot.')) w.prot[f.slice(5)] = v; else w[f] = v;
         save(); renderSetup(); render(); A.redraw();
       });
@@ -117,8 +132,8 @@
   // ---------------- Chegada de cada via (pela primeira chegada do impulso) ----------------
   const fmtMs = v => v.toFixed(2).replace('.', ',');
   const bandName = k => { const P = proc(); return P && P.bandNames && P.bandNames[xo.ways.length] ? P.bandNames[xo.ways.length][k] : null; };
-  function arrivals() {
-    const L = xo.ways.map((w, i) => { const m = meas(w.measId); return m && m.delayMs !== undefined && m.cx ? { i, name: w.name, t: m.delayMs + (m.source === 'file-cx' ? +m.dComp || 0 : 0), session: m.session, ir: m.ir, m } : null; }).filter(Boolean);
+  function arrivals(p = cur) {
+    const L = xo.ways.map((w, i) => { const m = meas(idOf(w, p)); return m && m.delayMs !== undefined && m.cx ? { i, name: w.name, t: m.delayMs + (m.source === 'file-cx' ? +m.dComp || 0 : 0), session: m.session, ir: m.ir, m } : null; }).filter(Boolean);
     if (L.length < 2) return null;
     const last = Math.max(...L.map(x => x.t)), first = Math.min(...L.map(x => x.t));
     L.forEach(x => { x.rel = x.t - first; x.align = last - x.t; });
@@ -138,18 +153,21 @@
   function renderMeasure() {
     const P = $('xoMeasure');
     const withCx = A.st.meas.filter(m => m.cx);
-    let h = `<div class="hint full"><b>Antes de medir:</b> microfone fixo na posição de escuta (não mova entre as vias) · mesmo volume e ganhos do amplificador para todas as vias ·
+    if (cur >= nPos()) cur = 0;
+    let h = `<div class="full posbar"><b>Posições do microfone</b><div class="seg" role="group" aria-label="Posição do microfone">${Array.from({ length: nPos() }, (_, p) => `<button data-pos="${p}" class="${p === cur ? 'on' : ''}" aria-pressed="${p === cur}" title="Posição ${p + 1}: ${posDone(p)} de ${xo.ways.length} vias medidas">${p + 1}${posFull(p) ? ' ✓' : ''}</button>`).join('')}${nPos() < MAX_POS ? '<button data-posadd title="Acrescentar uma posição" aria-label="Acrescentar uma posição">+</button>' : ''}</div></div>
+      <div class="hint full">${nPos() === 1 ? 'Com 3 posições ou mais, o ajuste serve à área de escuta e não só a um ponto. Meça todas as vias aqui e clique em <b>+</b> para a próxima.' : `Meça <b>todas as vias</b> com o microfone parado na posição ${cur + 1} e só então passe para outra. A posição 1 é a referência dos gráficos e do Verificar.`}${cur ? ` <button data-posdel class="linkbtn">Tirar a posição ${cur + 1}</button>` : ''}</div>
+      <div class="hint full"><b>Antes de medir:</b> microfone fixo na posição de escuta (não mova entre as vias) · mesmo volume e ganhos do amplificador para todas as vias ·
       DSP sem crossover/EQ/delay (só a proteção informada) · <b>proteja o agudo</b> com o passa-altas indicado antes de tocar o sweep · toque <b>só a via medida</b> (mute nas outras).</div>`;
     xo.ways.forEach((w, i) => {
-      const m = meas(w.measId), q = m ? A.quality(m) : null;
-      h += `<div class="item full" style="border-left:3px solid ${A.ink(WAY_COLORS[i])}">
-        <span><b>${w.name}</b> ${m ? (m.source === 'file-cx' ? `· ${m.name} · <i title="Sem os dados brutos do sweep não dá para medir ruído, distorção nem coerência">importada (qualidade não verificável)</i>` : `· ${m.name} · <b style="color:${q.score >= 75 ? 'var(--ok)' : q.score >= 50 ? 'var(--warn)' : 'var(--bad)'}">${q.score}/100</b>`) : '· <i>não medida</i>'}</span>
+      const m = meas(idOf(w)), q = m ? A.quality(m) : null;
+      h += `<div class="item full wayrow" style="border-left:3px solid ${A.ink(WAY_COLORS[i])}">
+        <span><b>${w.name}</b> ${m ? (m.source === 'file-cx' ? `· ${m.name} · <i title="Sem os dados brutos do sweep não dá para medir ruído, distorção nem coerência">importada (qualidade não verificável)</i>` : `· <b title="Índice de qualidade da medição" style="color:${q.score >= 75 ? 'var(--ok)' : q.score >= 50 ? 'var(--warn)' : 'var(--bad)'}">${q.score}/100</b>`) : '· <i>não medida</i>'}</span>
         <button data-lv="${i}" aria-label="Checar níveis: ${w.name}" title="Checar níveis desta via (silêncio + sweep curto)">${A.ic('levels')}</button><button data-imp="${i}" aria-label="Importar resposta: ${w.name}" title="Importar a resposta desta via de outro programa (REW, Open Sound Meter, .frd): arquivo texto com frequência, magnitude e FASE">${A.ic('open')}</button><button data-m="${i}">Medir</button>
-        <select data-u="${i}" title="usar uma medição existente (feita com sweep neste app)"><option value="">usar…</option>${withCx.map(mm => `<option value="${mm.id}" ${mm.id === w.measId ? 'selected' : ''}>${mm.name}</option>`).join('')}</select>
+        <select data-u="${i}" title="usar uma medição existente (feita com sweep neste app)"><option value="">usar…</option>${withCx.map(mm => `<option value="${mm.id}" ${mm.id === idOf(w) ? 'selected' : ''}>${mm.name}</option>`).join('')}</select>
       </div>`;
     });
-    xo.ways.forEach(w => { const m = meas(w.measId); if (m && m.importWarn && m.importWarn.length) h += `<div class="fd warn full"><b>⚠ ${w.name}: arquivo importado</b><small>${m.importWarn.join('<br>')}</small></div>`; });
-    const impW = xo.ways.map((w, i) => ({ w, i, m: meas(w.measId) })).filter(x => x.m && x.m.source === 'file-cx');
+    xo.ways.forEach(w => { const m = meas(idOf(w)); if (m && m.importWarn && m.importWarn.length) h += `<div class="fd warn full"><b>⚠ ${w.name}: arquivo importado</b><small>${m.importWarn.join('<br>')}</small></div>`; });
+    const impW = xo.ways.map((w, i) => ({ w, i, m: meas(idOf(w)) })).filter(x => x.m && x.m.source === 'file-cx');
     if (impW.length) {
       h += `<div class="fd ${xo.importOk ? 'info' : 'warn'} full"><b>${xo.importOk ? '✓' : '⚠'} Vias importadas: referência de tempo e escala</b><small>
         Informe, para cada arquivo, a <b>compensação de delay</b> que o analisador tinha aplicado na medição (REW: 0 se usou referência por loopback ou acústica sem ajuste; OSM/Smaart: o valor do campo de delay da medição) e um <b>ajuste de nível</b> se algum arquivo foi exportado com outro offset.<br>
@@ -162,6 +180,11 @@
     h += arrivalHtml();
     h += `<button id="xoDemo" class="full">Simular sistema de ${xo.nWays} vias (demonstração)</button>`;
     P.innerHTML = h;
+    P.querySelectorAll('[data-pos]').forEach(b => b.onclick = () => { cur = +b.dataset.pos; lvl = null; render(); A.redraw(); });
+    const add = P.querySelector('[data-posadd]'), del = P.querySelector('[data-posdel]');
+    if (add) add.onclick = () => { if (!posFull(nPos() - 1)) { A.toast(`Meça antes todas as vias na posição ${nPos()}.`); cur = nPos() - 1; render(); return; } xo.nPos = nPos() + 1; cur = xo.nPos - 1; save(); render(); A.redraw(); };
+    if (del) del.onclick = () => { if (!confirm(`Tirar a posição ${cur + 1} do cálculo?\n\nAs medições continuam na lista (Apoio).`)) return;
+      xo.ways.forEach(w => { if (w.extra) w.extra.splice(cur - 1, 1); }); const c = {}; Object.entries(xo.ctl || {}).forEach(([p, v]) => { if (+p < cur) c[p] = v; else if (+p > cur) c[p - 1] = v; }); xo.ctl = c; xo.nPos = nPos() - 1; cur = 0; res = null; save(); render(); A.redraw(); };
     P.querySelectorAll('[data-m]').forEach(b => b.onclick = () => measureWay(+b.dataset.m));
     P.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => levelWay(+b.dataset.lv));
     P.querySelectorAll('[data-imp]').forEach(b => b.onclick = () => importWay(+b.dataset.imp));
@@ -169,7 +192,7 @@
       if (inp.dataset.dc) m.dComp = +inp.value || 0; else m.lvlOff = +inp.value || 0; res = null; A.save(); save(); render(); A.redraw(); });
     const ok = $('xoImpOk'); if (ok) ok.onchange = () => { xo.importOk = ok.checked; res = null; save(); render(); };
     if (lvl) { const d = document.createElement('div'); d.className = 'full'; P.appendChild(d); A.renderLevels(d, lvl.r); d.insertAdjacentHTML('afterbegin', `<div class="hint">Checagem de níveis — via ${xo.ways[lvl.i] ? xo.ways[lvl.i].name : ''}</div>`); }
-    P.querySelectorAll('[data-u]').forEach(s => s.onchange = () => { if (s.value) { const w = xo.ways[+s.dataset.u], m = meas(+s.value); w.measId = +s.value; if (m) m.xoRange = wayRange(w, m); res = null; save(); render(); A.redraw(); } });
+    P.querySelectorAll('[data-u]').forEach(s => s.onchange = () => { if (s.value) { const w = xo.ways[+s.dataset.u], m = meas(+s.value); setId(w, +s.value); if (m) m.xoRange = wayRange(w, m); res = null; save(); render(); A.redraw(); } });
     $('xoDemo').onclick = demo;
     const cb = $('xoCtl'); if (cb) cb.onclick = controlSweep;
   }
@@ -183,10 +206,10 @@
         const r = D.importCx(D.parseCxTable(await file.text()), G);
         const hasProt = w.prot.type !== 'none' && +w.prot.fc > 0;
         const prot = hasProt && confirm(`Via "${w.name}": o arquivo foi medido COM o filtro de proteção ${PROT[w.prot.type]} em ${w.prot.fc} Hz ligado no processador?\n\nOK = sim, foi medido com esse filtro (o app desconta o filtro da resposta)\nCancelar = não, foi medido sem filtro nenhum`) ? { ...w.prot } : { type: 'none', fc: 0 };
-        const m = { name: `${w.name} · ${file.name.replace(/\.[^.]+$/, '')}`, db: r.db, source: 'file-cx', fs: 48000, delayMs: r.delayMs, session: 'arquivo',
+        const m = { name: `${w.name}${cur ? ` · P${cur + 1}` : ''} · ${file.name.replace(/\.[^.]+$/, '')}`, db: r.db, source: 'file-cx', fs: 48000, delayMs: r.delayMs, session: 'arquivo',
           cx: { re: r.re, im: r.im, pk: r.delayMs / 1000 * 48000 }, band: r.band, importWarn: r.warn, xoWay: i, prot, dComp: 0, lvlOff: 0 };
         xo.importOk = false; // cada arquivo novo exige confirmar de novo referência de tempo e escala
-        m.xoRange = wayRange(w, m); A.addMeasurement(m); w.measId = m.id; res = null; save(); render(); A.redraw();
+        m.xoRange = wayRange(w, m); A.addMeasurement(m); setId(w, m.id); res = null; save(); render(); A.redraw();
         A.toast(r.warn.length ? '⚠ Importada com avisos: veja abaixo da via.' : `Importada: ${A.fmtHz(r.band[0])}–${A.fmtHz(r.band[1])} Hz, com fase.`);
       } catch (e) { A.toast('Não deu para importar: ' + e.message); }
     };
@@ -208,10 +231,10 @@
   // Se a latência da placa mudou no meio da série (falha de buffer, troca de dispositivo), os delays calculados não valem.
   const CTL_TOL_MS = 0.05;
   // vias medidas por sweep NESTE app (a demonstração simulada não tem placa de áudio para conferir)
-  const appWays = () => xo.ways.map((w, i) => ({ w, i, m: meas(w.measId) })).filter(x => x.m && x.m.source !== 'file-cx' && x.m.cx && !/^demo/i.test(String(x.m.session || '')));
-  const controlState = () => {
-    const list = appWays(); if (list.length < 2) return { needed: false };
-    const c = xo.control, ids = list.map(x => x.m.id).join(',');
+  const appWays = (p = cur) => xo.ways.map((w, i) => ({ w, i, m: meas(idOf(w, p)) })).filter(x => x.m && x.m.source !== 'file-cx' && x.m.cx && !/^demo/i.test(String(x.m.session || '')));
+  const controlState = (p = cur) => {
+    const list = appWays(p); if (list.length < 2) return { needed: false };
+    const c = ctlOf(p), ids = list.map(x => x.m.id).join(',');
     if (!c || c.ids !== ids) return { needed: true, done: false };
     return { needed: true, done: true, ok: Math.abs(c.dtMs) <= CTL_TOL_MS, c };
   };
@@ -223,7 +246,7 @@
   }
   async function controlSweep() {
     const list = appWays(); if (list.length < 2) return;
-    const first = list.slice().sort((p, q) => p.m.id - q.m.id)[0], w = first.w, m0 = first.m;
+    const at = cur, first = list.slice().sort((p, q) => p.m.id - q.m.id)[0], w = first.w, m0 = first.m;
     if (!A.audio) { A.toast('Ative o áudio no passo 1 (Equipamento) primeiro.'); return; }
     if (m0.session !== sessionId) { A.toast('As vias são de outra sessão de áudio: meça todas de novo antes do controle.'); return; }
     const p0 = m0.prot || w.prot, prot = p0.type !== 'none' && +p0.fc > 0 ? `${PROT[p0.type]} em ${p0.fc} Hz` : 'nenhum';
@@ -234,7 +257,7 @@
       const m1 = A.processSweep({ ...rec, name: 'controle' });
       const band = m0.band || [+w.f1 || 20, KINDS[w.kind].f2], lo = Math.max(band[0] * 2, effLimits(w)[0]), hi = Math.min(band[1] / 2, effLimits(w)[1]);
       const dt = D.timeShift({ ...m0.cx, fs: m0.fs }, { ...m1.cx, fs: m1.fs }, lo, hi, G);
-      xo.control = { ids: list.map(x => x.m.id).join(','), dtMs: dt, name: w.name, t: Date.now() }; res = null; save();
+      const ctl = { ids: list.map(x => x.m.id).join(','), dtMs: dt, name: w.name, t: Date.now() }; if (at) (xo.ctl ||= {})[at] = ctl; else xo.control = ctl; res = null; save();
       A.setStatus(`Sweep de controle: ${dt >= 0 ? '+' : ''}${dt.toFixed(3)} ms ${Math.abs(dt) <= CTL_TOL_MS ? '(estável)' : '(MUDOU)'}`);
     } catch (e) { A.toast('Erro: ' + e.message); console.error(e); } finally { busy = false; }
     render(); A.redraw();
@@ -244,15 +267,15 @@
     if (!a) { A.toast('Ative o áudio no passo 1 (Equipamento) primeiro.'); return; }
     if (busy) return;
     const prot = w.prot.type !== 'none' && +w.prot.fc > 0 ? `${PROT[w.prot.type]} em ${w.prot.fc} Hz` : 'nenhum';
-    const others = xo.ways.filter((_, k) => k !== i).map(x => x.name).join(', ');
-    if (!confirm(`Medir a via "${w.name}"\n\n• Toque SOMENTE esta via (mute/desligue: ${others}).\n• Filtro de proteção ativo no DSP: ${prot}.\n• Sweep de ${w.f1} Hz a ${A.fmtHz(KINDS[w.kind].f2)} Hz.\n• Microfone na mesma posição das outras vias.\n\nContinuar?`)) return;
+    const at = cur, others = xo.ways.filter((_, k) => k !== i).map(x => x.name).join(', ');
+    if (!confirm(`Medir a via "${w.name}"\n\n• Toque SOMENTE esta via (mute/desligue: ${others}).\n• Filtro de proteção ativo no DSP: ${prot}.\n• Sweep de ${w.f1} Hz a ${A.fmtHz(KINDS[w.kind].f2)} Hz.\n• Microfone na posição ${cur + 1}, sem mexer até medir todas as vias.\n\nContinuar?`)) return;
     if (w.kind === 'tweeter' && prot === 'nenhum' && w.f1 < 1500 && !confirm('ATENÇÃO: agudo sem filtro de proteção e sweep começando abaixo de 1,5 kHz pode danificar o tweeter. Medir mesmo assim?')) return;
     busy = true;
     try {
       const rec = await A.recordSweeps({ f1: +w.f1 || 15, f2: KINDS[w.kind].f2, out: w.out, label: w.name });
-      const m = A.processSweep({ ...rec, name: `Via ${w.name}` });
+      const m = A.processSweep({ ...rec, name: `Via ${w.name}${at ? ` · P${at + 1}` : ''}` });
       m.session = sessionId; m.xoWay = i; m.xoRange = wayRange(w, m); m.prot = { ...w.prot }; // filtro ativo durante ESTA medição
-      A.addMeasurement(m); w.measId = m.id; res = null; save();
+      A.addMeasurement(m); setId(w, m.id, at); res = null; save();
       const q = A.quality(m);
       A.setStatus(`Via ${w.name} medida · índice de qualidade ${q.score}/100` + (q.score < 50 ? ' — refaça a medição antes de calcular' : ''));
     } catch (e) { A.toast('Erro: ' + e.message); console.error(e); }
@@ -260,10 +283,11 @@
   }
 
   // ---------------- Cálculo ----------------
-  function buildWays() {
+  const xoShape = () => xo.xoTarget === 'room' ? D.targetShape(A.targetOpts(), G) : new Float64Array(G.length);
+  function buildWays(p = 0) {
     const out = [], problems = [];
     xo.ways.forEach((w, i) => {
-      const m = meas(w.measId);
+      const m = meas(idOf(w, p));
       if (!m || !m.cx) { problems.push(`Via ${w.name}: sem medição com fase (meça pelo app com sweep ou importe um arquivo com fase).`); return; }
       let cx = { re: Float64Array.from(m.cx.re), im: Float64Array.from(m.cx.im) };
       const corr = A.measDb(m); // aplica a calibração do microfone na magnitude
@@ -275,7 +299,7 @@
       if (pr.type !== 'none' && +pr.fc > 0) cx = D.deembed(cx, pr.type, +pr.fc, m.fs, G);
       const [lo, hi] = effLimits(w), qa = A.quality(m);
       if (m.source !== 'file-cx' && qa.score < 50) problems.push(`Via ${w.name}: medição com índice de qualidade ${qa.score}/100.`);
-      out.push({ name: w.name, kind: w.kind, re: cx.re, im: cx.im, pk, fs: m.fs, imported: m.source === 'file-cx', safeLo: lo, safeHi: hi, q: m.q ? { thdR: m.q.thdR, snr: m.q.snr } : null, refl: m.q && m.q.reflections ? m.q.reflections : null, weight: qa.weight, session: m.session, band: m.band });
+      out.push({ name: w.name, kind: w.kind, re: cx.re, im: cx.im, pk, fs: m.fs, imported: m.source === 'file-cx', safeLo: lo, safeHi: hi, q: m.q ? { thdR: m.q.thdR, snr: m.q.snr } : null, refl: m.q && m.q.reflections ? m.q.reflections : null, weight: qa.weight, session: m.session, band: m.band, protect: i === 0 ? lowGuard(w) : null });
     });
     const sessions = new Set(out.map(w => w.session));
     if (out.length === xo.ways.length && sessions.size > 1) problems.push('As vias foram medidas em sessões de áudio diferentes (o áudio foi desativado/reativado ou o dispositivo mudou). A latência pode ter mudado: os delays calculados podem estar errados. Refaça as medições de todas as vias em sequência.');
@@ -285,31 +309,44 @@
     if (out.length === xo.ways.length && sessions.size > 1) refuse.push(out.some(w => w.imported) && out.some(w => !w.imported)
       ? 'Há vias importadas e vias medidas aqui: elas não têm a mesma referência de tempo. Use só uma das origens.'
       : 'As vias foram medidas em sessões de áudio diferentes: a latência da placa pode ter mudado entre elas. Meça todas de novo, em sequência, sem desativar o áudio.');
-    const ctl = controlState();
+    const ctl = controlState(p);
     if (ctl.needed && ctl.done && !ctl.ok) refuse.push(`O sweep de controle mostrou que a latência da placa mudou ${ctl.c.dtMs.toFixed(3).replace('.', ',')} ms durante a série. Meça todas as vias de novo, em sequência.`);
     else if (ctl.needed && !ctl.done) problems.push('Sem sweep de controle: não foi conferido se a latência da placa ficou estável durante as medições das vias (botão do sweep de controle, no passo 2).');
     if (out.some(w => w.imported) && !xo.importOk) refuse.push('Vias importadas: confirme (caixa abaixo das vias) que todos os arquivos usam a mesma referência de tempo e a mesma escala de nível, e informe a compensação de delay usada no analisador.');
-    return { ways: out, problems: problems.filter(p => !/sessões de áudio diferentes/.test(p)), refuse };
+    const tag = t => p ? `Posição ${p + 1}: ${t}` : t;
+    return { ways: out, problems: problems.filter(t => !/sessões de áudio diferentes/.test(t)).map(tag), refuse: refuse.map(tag) };
   }
   async function calculate() {
     if (proc() && proc().roomOnly) { A.toast(`O ${proc().name} não tem crossover. Escolha outro processador em "Processador" ou use o modo Sala / EQ.`); return; }
-    const { ways, problems, refuse } = buildWays();
+    const { ways, problems, refuse } = buildWays(0);
     if (ways.length < xo.ways.length) { A.toast(problems[0]); return; }
+    const full = [0], left = [], soft = [], sets = [ways];
+    for (let p = 1; p < nPos(); p++) { if (!posFull(p)) { left.push(p + 1); continue; } const b = buildWays(p); full.push(p); sets.push(b.ways); problems.push(...b.problems); refuse.push(...b.refuse); }
+    if (new Set(sets.flat().map(w => w.fs)).size > 1 && !problems.some(p => /taxas/.test(p))) problems.push('As posições foram medidas com taxas de amostragem diferentes.');
+    if (left.length) soft.push(`Posição ${left.join(' e ')} fora do cálculo. Faltam vias: meça todas nessa posição e calcule de novo, ou tire a posição no passo 2.`);
+    if (full.length === 1) soft.push('Cálculo feito em uma posição só. O ajuste vale para esse ponto e pode piorar em outros lugares. Para uma área de escuta, meça todas as vias em mais 2 posições (botão + no passo 2) e calcule de novo.');
     if (refuse.length) { alert('Não dá para calcular delay e polaridade sem uma referência de tempo comum:\n\n' + refuse.map(p => '• ' + p).join('\n')); return; }
     const blocking = problems.filter(p => /taxas/.test(p));
     if (problems.length && !confirm('Atenção:\n\n' + problems.map(p => '• ' + p).join('\n') + '\n\nCalcular mesmo assim?')) return;
     A.setStatus('Calculando cortes, ganhos, delays e polaridade…'); $('xoCalcBtn').disabled = true; await A.sleep(30);
     const t0 = performance.now();
     try {
-      res = D.designCrossover(ways, {
-        target: xo.xoTarget === 'room' ? D.targetShape(A.targetOpts(), G) : new Float64Array(G.length), slopes: (xo.slopes === 'auto' ? ['LR24', 'LR48', 'BW24', 'LR12'] : [xo.slopes]).filter(t => !proc() || proc().slopes.includes(t)),
+      res = await D.designMulti(sets, {
+        target: xoShape(), slopes: (xo.slopes === 'auto' ? ['LR24', 'LR48', 'BW24', 'LR12'] : [xo.slopes]).filter(t => !proc() || proc().slopes.includes(t)),
         delayRange: xo.delayRange, asym: xo.asym !== false, allowInvert: xo.allowInvert, peqMax: xo.peqMax, maxBoost: xo.maxBoost, eqFs: proc() ? proc().fs : ways[0].fs, fixed: xo.fixed, limits: proc(),
-      }, G);
+      }, G, async (i, n) => { if (n > 1) { A.setStatus(i < n ? `Calculando ${i + 1} de ${n}…` : 'Comparando os ajustes em todas as posições…'); await A.sleep(20); } });
+      if (res.multi) res.multi.ids = full.map(p => p + 1);
       const P = proc(); if (P) res.ways.forEach(w => { if (w.delayMs > P.delayMax + 1e-6) problems.push(`Via ${w.name}: delay de ${w.delayMs.toFixed(2)} ms passa do limite de ${P.delayMax} ms do ${P.name}. Aproxime fisicamente as caixas e meça de novo.`); });
       res.ways.forEach((w, k) => { const kind = xo.ways[k].kind; if ((kind === 'tweeter' || kind === 'mid') && w.hp && genericSafe(k)) { w.provisional = true; problems.push(provisionalText(k)); } });
-      res.reflWarn = reflectionWarnings(ways); problems.push(...res.reflWarn.map(r => r.text));
+      const w0 = xo.ways[0], lowMode = (w0.low && w0.low.mode) || 'none';
+      if ((w0.kind === 'sub' || w0.kind === 'woofer') && !res.guard && lowMode !== 'sealed') problems.push(`${w0.name} sem passa-altas de proteção. Em caixa dutada, abaixo da sintonia o cone se move demais e pode ser danificado em volume alto. Informe em "Proteção em graves" (passo 1) a sintonia do duto ou o passa-altas do fabricante e calcule de novo, ou programe o do fabricante no processador.`);
+      res.why = D.explainXover(res, { allowInvert: xo.allowInvert, low: lowMode }, G);
+      { // reflexão de uma posição só se cancela na média: avisa quando aparece na maioria
+        const cnt = new Map(); sets.forEach(ws => reflectionWarnings(ws).forEach(r => { const k = r.k + '|' + r.fc, c = cnt.get(k) || { ...r, n: 0 }; c.n++; cnt.set(k, c); }));
+        res.reflWarn = [...cnt.values()].filter(r => r.n > sets.length / 2).map(r => sets.length > 1 ? { ...r, text: `${r.text} Aparece em ${r.n} de ${sets.length} posições.` } : r); }
+      problems.push(...res.reflWarn.map(r => r.text), ...soft); res.soft = soft;
       res.problems = problems; res.blocking = blocking.length > 0; res.colors = WAY_COLORS;
-      A.setStatus(`Crossover calculado em ${((performance.now() - t0) / 1000).toFixed(1)} s · planura prevista ±${res.flatness.toFixed(1)} dB`);
+      A.setStatus(`Crossover calculado em ${((performance.now() - t0) / 1000).toFixed(1)} s · planura prevista ±${flatAll().toFixed(1).replace('.', ',')} dB${res.multi ? ` (média de ${res.multi.n} posições)` : ''}`);
     } catch (e) { A.toast('Erro no cálculo: ' + e.message); console.error(e); }
     $('xoCalcBtn').disabled = false; render(); A.redraw();
   }
@@ -318,7 +355,7 @@
   async function verify() {
     if (!res) { A.toast('Calcule o crossover primeiro.'); return; }
     if (!A.audio) { A.toast('Ative o áudio no passo 1 (Equipamento).'); return; }
-    if (!confirm('Verificação final\n\nDigite no DSP os cortes, ganhos, delays, polaridades e EQs calculados, ligue TODAS as vias e mantenha o microfone na mesma posição.\n\nMedir o sistema completo agora?')) return;
+    if (!confirm('Verificação final\n\nDigite no DSP os cortes, ganhos, delays, polaridades e EQs calculados, ligue TODAS as vias e coloque o microfone na posição 1 (a primeira em que você mediu as vias).\n\nMedir o sistema completo agora?')) return;
     if (busy) return; busy = true;
     try {
     const rec = await A.recordSweeps({ f1: 15, f2: 22000, out: 'lr', label: 'sistema completo' });
@@ -328,14 +365,16 @@
   }
   function verifyReport() {
     const m = meas(xo.verifyId); if (!m || !res) return null;
-    const v = D.smooth(A.measDb(m), 6, G), p = D.smooth(D.cxDb(res.sum.re, res.sum.im), 6, G);
+    // a previsão vem das respostas com janela dependente da frequência (menos sala); a medição tem que usar a mesma janela, senão a própria sala vira "erro"
+    const corr = A.measDb(m), raw = m.cx ? D.cxDb(Float64Array.from(m.cx.re), Float64Array.from(m.cx.im)).map((x, i) => x + corr[i] - m.db[i]) : corr;
+    const v = D.smooth(raw, 6, G), p = D.smooth(D.cxDb(res.sum.re, res.sum.im), 6, G);
     const idx = f => G.findIndex(g => g >= f), lo = idx(Math.max(60, res.usable[0].lo)), hi = idx(Math.min(16000, res.usable[res.usable.length - 1].hi));
     const diffs = []; for (let i = lo; i <= hi; i++) diffs.push(v[i] - p[i]);
     const off = D.median(diffs); let s = 0, worst = 0, wf = 0;
     for (let i = lo; i <= hi; i++) { const d = v[i] - p[i] - off; s += d * d; if (Math.abs(d) > Math.abs(worst)) { worst = d; wf = G[i]; } }
     const rmsd = Math.sqrt(s / (hi - lo + 1));
     const near = res.pairs.find(pp => Math.abs(Math.log2(wf / pp.fc)) < 0.6);
-    return { rms: rmsd, worst, wf, offset: off, near, m, v: v.map(x => x - off) };
+    return { rms: rmsd, worst, wf, offset: off, near, m, ok: rmsd < 1.5 && Math.abs(worst) < 4, v: v.map(x => x - off) };
   }
 
   // ---------------- Render (resultados / rodapé) ----------------
@@ -343,32 +382,20 @@
   function renderCalc() {
     const P = $('xoCalc');
     let h = `<button id="xoCalcBtn" class="pri full">${A.ic('tune')}Calcular cortes, ganhos, delays e fase</button>`;
-    if (res) {
-      h += `<div class="hint full">Planura prevista da soma: <b>±${res.flatness.toFixed(1)} dB</b> (RMS) em relação ao alvo.</div>`;
-      res.pairs.forEach((p, k) => {
-        const f = xo.fixed[k] || {};
-        const cut = p.asym ? `passa-baixas ${Math.round(p.lpFc)} Hz ${nm(p.lpType)} / passa-altas ${Math.round(p.hpFc)} Hz ${nm(p.hpType)} <span style="color:var(--mut)">(cortes diferentes)</span>` : `${Math.round(p.fc)} Hz · ${nm(p.type)}`;
-        h += `<div class="fd ${p.gap ? 'warn' : Math.abs(p.phaseDiff) > 30 ? 'warn' : 'info'}"><b>${res.ways[p.a].name} ↔ ${res.ways[p.b].name}: ${cut}</b>
-          <small>Fase no corte: ${p.phaseDiff.toFixed(0)}° · soma ${p.sumLoss.toFixed(1)} dB da ideal · picos do impulso: ${res.ways[p.b].name} ${p.arrivalMs >= 0 ? 'depois' : 'antes'} ${Math.abs(p.arrivalMs).toFixed(2)} ms (informativo)
-          · região possível ${A.fmtHz(p.range[0])}–${A.fmtHz(p.range[1])} Hz${p.gap ? ' — <b>os falantes não se sobrepõem: buraco na resposta; revise as faixas seguras ou troque um falante</b>' : ''}</small>
-          <div class="row" style="margin-top:4px"><label class="row"><input type="checkbox" data-fix="${k}" ${f.fc ? 'checked' : ''}>fixar</label>
-          <input data-fc="${k}" type="number" value="${Math.round(f.fc || p.fc)}" style="width:70px"> Hz <select data-ft="${k}">${opt(SLOPES, f.type || p.type).replace(/<option value="auto"[^<]*<\/option>/, '')}</select></div></div>`;
-      });
-      h += delaysHtml() + originHtml() + costHtml();
-      (res.problems || []).forEach(t => h += `<div class="fd warn"><b>⚠ Atenção</b><small>${t}</small></div>`);
-    }
+    if (res) h += headHtml();
     h += `<button id="xoVerify" class="full" ${res ? '' : 'disabled'}>Verificar: medir sistema completo</button>`;
     const vr = verifyReport();
     if (vr) {
-      const ok = vr.rms < 1.5 && Math.abs(vr.worst) < 4;
+      const ok = vr.ok;
       h += `<div class="fd ${ok ? 'info' : 'warn'}"><b>${ok ? '✓ Ajuste confirmado pela medição' : '⚠ Medição difere da previsão'}</b><small>Desvio RMS ${vr.rms.toFixed(1)} dB · maior diferença ${vr.worst.toFixed(1)} dB em ${A.fmtHz(vr.wf)} Hz.
         ${ok ? '' : vr.near ? `Perto do corte de ${Math.round(vr.near.fc)} Hz: confira delay e polaridade digitados no DSP, a inclinação do filtro e se o microfone não mudou de lugar. Teste: inverta a polaridade do ${res.ways[vr.near.b].name} — deve surgir um vale profundo em ~${Math.round(vr.near.fc)} Hz; se não surgir, o alinhamento não está aplicado.` : 'Confira ganhos e EQ digitados no DSP; mudanças no ambiente ou na posição do microfone também alteram o resultado.'}</small></div>`;
     }
     h += `<div class="row full"><button id="xoExTxt" ${res ? '' : 'disabled'}>${proc() ? 'Folha ' + proc().name : 'Relatório .txt'}</button><button id="xoExCam" ${res ? '' : 'disabled'} ${proc() ? 'hidden' : ''}>CamillaDSP</button><button id="xoCopy" ${res ? '' : 'disabled'}>Copiar</button></div>`;
+    if (res) h += resultHtml();
     P.innerHTML = h;
     $('xoCalcBtn').onclick = calculate; $('xoVerify').onclick = verify;
     const meta = () => `${ENV[xo.env].label} · lado ${xo.side} · ${xo.nWays} vias · ${new Date().toLocaleString('pt-BR')}`;
-    const sheet = () => { const warn = res.ways.map((w, k) => w.provisional ? '⚠ ' + provisionalText(k) : null).filter(Boolean); return (warn.length ? ['ATENÇÃO — LEIA ANTES DE PROGRAMAR', ...warn, '', ''].join('\n') : '') + (isPA2() ? D.exportPA2Xover(res, meta()) : proc() ? D.exportProcXover(res, proc(), meta()) : D.exportXoverText(res, meta())); };
+    const sheet = () => { const warn = res.ways.map((w, k) => w.provisional ? '⚠ ' + provisionalText(k) : null).filter(Boolean); return (warn.length ? ['ATENÇÃO — LEIA ANTES DE PROGRAMAR', ...warn, '', ''].join('\n') : '') + (isPA2() ? D.exportPA2Xover(res, meta()) : proc() ? D.exportProcXover(res, proc(), meta()) : D.exportXoverText(res, meta())) + whyText(); };
     if (res) {
       $('xoExTxt').onclick = () => A.download(`crossover_${xo.side}.txt`, sheet());
       $('xoExCam').onclick = () => A.download(`crossover_${xo.side}.yml`, D.exportXoverCamilla(res));
@@ -382,6 +409,14 @@
     P.querySelectorAll('[data-fc],[data-ft]').forEach(e => e.onchange = () => {
       const k = +(e.dataset.fc ?? e.dataset.ft); xo.fixed[k] = { fc: +P.querySelector(`[data-fc="${k}"]`).value, type: P.querySelector(`[data-ft="${k}"]`).value }; save(); calculate();
     });
+  }
+  // os mesmos porquês, em texto, no fim da folha exportada
+  function whyText() {
+    const y = whyOf(), L = ['', 'POR QUE ESTES VALORES'];
+    res.pairs.forEach((p, k) => { const w = y.pairs[k]; if (w) L.push('', `${res.ways[p.a].name} + ${res.ways[p.b].name}`, `  Corte: ${w.cut}`, `  Inclinação: ${w.slope}`, `  Fase: ${w.phase}`); });
+    res.ways.forEach((r, k) => { const w = y.ways[k]; if (w) L.push('', r.name, `  Passa-altas: ${w.hp}`, `  Ganho: ${w.gain}`, `  Delay: ${w.delay}`, `  Polaridade: ${w.pol}`, ...r.peq.map((f, i) => `  EQ ${fz(f.fc)}: ${w.peq[i]}`)); });
+    if (res.multi) L.push('', `RESULTADO EM CADA POSIÇÃO (${res.multi.n})`, ...res.multi.pos.map((p, i) => `  Posição ${(res.multi.ids || [])[i] || i + 1}: planura ±${num(p.flat)} dB · perda no encontro das vias ${num(Math.min(0, p.loss))} dB`));
+    return y.ways.length ? L.join('\n') + '\n' : '';
   }
   // faixa segura ainda é o valor genérico do tipo de falante (o usuário não informou o modelo / limites)?
   function genericSafe(k) { const w = xo.ways[k], defs = makeWays(xo.nWays, xo.layout), d = defs[k] && defs[k].kind === w.kind ? defs[k] : makeWay(w.kind, xo.nWays);
@@ -399,9 +434,9 @@
       const winMs = D.fdwLength(p.fc) * 1000;
       for (const k of [p.a, p.b]) {
         const w = ways[k];
-        if (w.imported) { out.push({ k, fc: p.fc, text: `Corte de ${Math.round(p.fc)} Hz · ${w.name}: arquivo importado, não dá para checar reflexões dentro da janela de ${winMs.toFixed(1)} ms. Confira no analisador de origem.`, unknown: true }); continue; }
+        if (w.imported) { out.push({ k, fc: p.fc, text: `Reflexões não conferidas em ${w.name}, corte de ${Math.round(p.fc)} Hz: arquivo importado, não dá para checar reflexões dentro da janela de ${winMs.toFixed(1)} ms. Confira no analisador de origem.`, unknown: true }); continue; }
         const r = (w.refl || []).filter(x => x.db > -10 && x.ms < winMs).sort((x, y) => y.db - x.db)[0];
-        if (r) out.push({ k, fc: p.fc, text: `Corte de ${Math.round(p.fc)} Hz · ${w.name}: reflexão de ${r.db.toFixed(0)} dB a ${r.ms.toFixed(1).replace('.', ',')} ms (≈ ${(r.ms * 34.3).toFixed(0)} cm a mais de caminho) cai dentro da janela de ${winMs.toFixed(1).replace('.', ',')} ms usada nessa frequência. Perto do corte, magnitude e fase misturam som direto e sala, e o delay e a polaridade podem sair errados. Afaste o microfone de chão, mesa e parede, ou meça todas as vias mais perto da caixa (mesma posição para todas), e meça de novo.` });
+        if (r) out.push({ k, fc: p.fc, text: `Reflexão forte em ${w.name}, perto do corte de ${Math.round(p.fc)} Hz: uma reflexão de ${r.db.toFixed(0)} dB a ${r.ms.toFixed(1).replace('.', ',')} ms (≈ ${(r.ms * 34.3).toFixed(0)} cm a mais de caminho) cai dentro da janela de ${winMs.toFixed(1).replace('.', ',')} ms usada nessa frequência. Perto do corte, magnitude e fase misturam som direto e sala, e o delay e a polaridade podem sair errados. Afaste o microfone de chão, mesa e parede, ou meça todas as vias mais perto da caixa (mesma posição para todas), e meça de novo.` });
       }
     });
     return out;
@@ -421,7 +456,7 @@
       <b>Global</b> (soma de todas as vias, faixa útil inteira): ${W.alvo}·E<sub>alvo</sub> + ${W.coer}·E<sub>coerência</sub> = ${f(g.antes)} antes do refino conjunto dos delays → ${f(g.depois)} depois${g.mudou ? ` (delays ajustados em ${g.deltaMs.map(v => v.toFixed(3)).join(' / ')} ms)` : ' (o refino não mudou os delays)'}. Termos finais, após o arredondamento: E<sub>alvo</sub> ${f(g.termos.alvo)} dB · E<sub>coerência</sub> ${f(g.termos.coer)} dB.<br>
       ${a.testada ? `Cortes iguais × cortes independentes: custo global ${f(a.simetrico)} × ${f(a.assimetrico)} → ${a.usouAssimetrico ? '<b>usou cortes diferentes</b>' : 'ficou com cortes iguais'} (a troca exige ganho ≥ 0,02).<br>` : ''}
       Reforço máximo do EQ por via (headroom a reservar): ${c.headroomDb.map((v, k) => `${res.ways[k].name} ${v.toFixed(1)} dB`).join(' · ')} · filtros de EQ no total: ${c.nFiltros}.<br>
-      <b>Não entra no custo</b>: variação entre posições (o cálculo usa um ponto só; confira com Verificar em mais posições). Os pesos foram calibrados nos casos sintéticos de testes/verificar.js, não em medições reais.
+      <b>Não entra no custo</b>: ${res.multi ? 'cobertura fora das posições medidas. Os valores acima são do cálculo inicial; a escolha final e os delays vêm da nota em todas as posições (desvio do alvo + perda nas sobreposições).' : 'variação entre posições (só uma foi medida).'} Os pesos foram calibrados nos casos sintéticos de testes/verificar.js, não em medições reais.
     </small></div></details>`;
   }
   function originHtml() {
@@ -429,26 +464,68 @@
     const defs = makeWays(xo.nWays, xo.layout), safe = xo.ways.map((w, k) => { const d = defs[k] && defs[k].kind === w.kind ? defs[k] : makeWay(w.kind, xo.nWays), [lo, hi] = effLimits(w);
       return `${w.name} ${A.fmtHz(lo)}–${A.fmtHz(hi)} Hz (${genericSafe(k) ? '<b>valor genérico do tipo de falante</b>' : 'informada por você'})`; });
     return `<details class="full"><summary class="hint">De onde vêm esses números · o que este cálculo otimiza e o que não avalia</summary><div class="fd info"><small>
-      <b>Objetivo deste modo</b>: integrar as vias de UMA caixa (ou sub + caixa alimentados pelo mesmo sinal) NO PONTO do microfone: soma das vias perto do alvo ${xo.xoTarget === 'room' ? '(curva-alvo da aba Sala)' : '(plano)'} e fases iguais na faixa de sobreposição. O EQ por via só faz correções largas nos graves (Q ≤ 2 abaixo de 300 Hz); modos da sala ficam para o EQ de sala.<br>
-      <b>Não avalia</b>: outras posições da plateia (a soma muda fora do ponto medido), cobertura e diretividade, potência e distorção em volume alto, sub em outro lugar da sala, caixas de reforço (fills e delays). Para esses casos, meça em mais pontos e confira com o botão Verificar.<br>
+      <b>Objetivo deste modo</b>: integrar as vias de UMA caixa (ou sub + caixa alimentados pelo mesmo sinal) ${res.multi ? `nas ${res.multi.n} posições medidas` : 'NO PONTO do microfone'}: soma das vias perto do alvo ${xo.xoTarget === 'room' ? '(curva-alvo da aba Sala)' : '(plano)'} e fases iguais na faixa de sobreposição. O EQ por via só faz correções largas nos graves (Q ≤ 2 abaixo de 300 Hz); modos da sala ficam para o EQ de sala.<br>
+      <b>Não avalia</b>: lugares fora das posições medidas, cobertura e diretividade, potência e distorção em volume alto, sub em outro lugar da sala, caixas de reforço (fills e delays). Para esses casos, meça em mais pontos e confira com o botão Verificar.<br>
       <b>Calculado a partir das respostas medidas</b> (${xo.ways.map((w, k) => `${w.name}: ${src[k]}`).join(' · ')}): cortes, inclinação, ganhos, delays, polaridade, PEQ e a soma prevista.
       O app aplica matematicamente cada filtro à resposta (magnitude e fase) de cada via, soma as vias e procura os valores que deixam a soma mais perto do alvo. Nenhum valor é tirado de tabela.<br>
       <b>Filtro de proteção descontado de cada medição</b> (tem que ser o que estava ligado de verdade, senão o cálculo erra): ${xo.ways.map(w => { const m = meas(w.measId), p = m && (m.prot || w.prot); return `${w.name}: ${p && p.type !== 'none' && +p.fc > 0 ? `${PROT[p.type]} ${p.fc} Hz` : 'nenhum'}`; }).join(' · ')}.<br>
       <b>Premissas que não vêm da medição</b>: faixa segura de cada falante (${safe.join(' · ')}), que limita onde o corte pode ficar; a curva-alvo; ${isPA2() ? 'os limites do PA2 (manual: delay até 10 ms em passos de 0,02 ms, 8 PEQ por saída, ±12 dB)' : 'os limites do processador escolhido'}.<br>
-      <b>Validade</b>: a previsão vale para a posição do microfone usada nas medições. Ela não sabe da potência que cada falante aguenta. Depois de programar o processador, meça de novo com todas as vias ligadas (botão <b>Verificar</b>) para confirmar.</small></div></details>`;
+      <b>Validade</b>: a previsão vale para ${res.multi ? 'as posições medidas; os gráficos mostram a posição 1' : 'a posição do microfone usada nas medições'}. Ela não sabe da potência que cada falante aguenta. Depois de programar o processador, meça de novo com todas as vias ligadas (botão <b>Verificar</b>) para confirmar.</small></div></details>`;
   }
-  function delaysHtml() {
-    const need = res.ways.some(w => w.delayMs > 0.005);
-    let h = `<div class="fd ${need ? 'warn' : 'info'} full"><b>${need ? '⏱ Atrasos a aplicar em cada via' : '✓ Nenhum atraso necessário'}</b><small>`;
-    h += res.ways.map((w, k) => {
-      const b = bandName(k), d = w.delayMs;
-      let line = `<span style="color:${A.ink(WAY_COLORS[k])}">■</span> <b>${w.name}</b>: ` + (d > 0.005 ? `atrasar <b>${fmtMs(d)} ms</b> (${(d * 34.3).toFixed(1).replace('.', ',')} cm)` : '<b>0 ms</b> (referência)');
-      if (b) line += isPA2() ? ` → no PA2: <b>${b} DELAY ${d > 0.005 ? `ON · LENGTH ${fmtMs(d)} ms` : 'OFF (0 ms)'}</b>` : ` → no ${proc().name}: <b>${b}</b>, delay <b>${fmtMs(d)} ms</b>`;
-      if (w.pol < 0) line += ` · <b style="color:var(--warn)">polaridade INVERTIDA</b>`;
-      return line;
-    }).join('<br>');
-    h += '<br>Como foi calculado: o app procura o delay e a polaridade que deixam as fases das duas vias iguais em toda a faixa em que elas se sobrepõem (de 1/3 a 3× o corte), usando a resposta medida de cada via com os filtros aplicados. Não usa o pico do impulso. Clique no gráfico de baixo para ver os impulsos.</small></div>';
-    return h;
+  // ---------------- Quadro do resultado ----------------
+  const num = (v, d = 1) => v.toFixed(d).replace('.', ',').replace('-', '−');
+  const whyOf = () => { if (res.why) return res.why; try { return res.why = D.explainXover(res, { allowInvert: xo.allowInvert }, G); } catch (e) { return { pairs: [], ways: [] }; } }; // projetos salvos antes da 1.30
+  const fz = f => f >= 1000 ? num(f / 1000, 2).replace(/,?0+$/, '') + ' kHz' : num(f, f < 100 ? 1 : 0).replace(/,0$/, '') + ' Hz';
+  // uma decisão: rótulo, valor em destaque e o porquê logo abaixo
+  const dec = (lab, val, why, cls = '') => `<div class="xr-dec"><dt>${lab}</dt><dd><span class="xr-val ${cls}">${val}</span>${why ? `<small>${why}</small>` : ''}</dd></div>`;
+  function warnHtml() { // cada aviso vira uma linha; o texto completo abre no clique
+    const L = res.problems || []; if (!L.length) return '';
+    const cut = t => { const m = t.match(/^(.{20,}?[.:])\s+(.+)$/s); return m ? [m[1].replace(/[:.]$/, ''), m[2][0].toUpperCase() + m[2].slice(1)] : [t, '']; };
+    const line = t => { const [a, b] = cut(t); return b ? `<details><summary>${a}</summary><p>${b}</p></details>` : `<p>${a}</p>`; }, hard = L.filter(isPending), soft = L.filter(t => !isPending(t));
+    return (hard.length ? `<section class="xr-warn"><h4>A resolver (${hard.length})</h4>${hard.map(line).join('')}</section>` : '') + (soft.length ? `<section class="xr-warn soft"><h4>Para saber (${soft.length})</h4>${soft.map(line).join('')}</section>` : '');
+  }
+  function pairHtml(p, k, why) {
+    const f = xo.fixed[k] || {}, w = why.pairs[k] || {}, na = res.ways[p.a].name, nb = res.ways[p.b].name, ph = Math.abs(p.phaseDiff);
+    const dot = i => `<i class="xr-dot" style="background:${A.ink(WAY_COLORS[i])}"></i>`;
+    return `<article class="xr-card"><h4>${dot(p.a)}${na} <span class="xr-sep">+</span> ${dot(p.b)}${nb}</h4><dl>
+      ${p.asym ? dec('Corte', `${na} até ${fz(p.lpFc)}<br>${nb} a partir de ${fz(p.hpFc)}`, w.cut) + dec('Inclinação', `${SLOPES[p.lpType]} (${na})<br>${SLOPES[p.hpType]} (${nb})`, w.slope)
+        : dec('Corte', `${fz(p.fc)}`, w.cut, p.gap ? 'warn' : '') + dec('Inclinação', SLOPES[p.type], w.slope)}
+      ${dec('Fase no corte', `${num(p.phaseDiff, 0)}° de diferença`, w.phase, ph > 60 ? 'warn' : '')}</dl>
+      <details class="xr-fix" ${f.fc ? 'open' : ''}><summary>${f.fc ? 'Corte fixado por você' : 'Quero outro corte'}</summary><div class="row"><label class="row"><input type="checkbox" data-fix="${k}" ${f.fc ? 'checked' : ''}>fixar em</label>
+      <input data-fc="${k}" type="number" aria-label="Frequência de corte" value="${Math.round(f.fc || p.fc)}" style="width:70px"> Hz <select data-ft="${k}" aria-label="Inclinação">${opt(SLOPES, f.type || p.type).replace(/<option value="auto"[^<]*<\/option>/, '')}</select></div></details></article>`;
+  }
+  function wayHtml(w, k, why) {
+    const y = why.ways[k] || {}, b = bandName(k), last = res.ways.length - 1, flt = f => `${fz(f.fc)} <em>${SLOPES[f.type] || f.type}</em>`;
+    const eq = w.peq.map((f, i) => `<li><b>${fz(f.fc)}</b> ${f.gain > 0 ? '+' : ''}${num(f.gain)} dB · Q ${num(f.q)}${y.peq && y.peq[i] ? `<small>${y.peq[i]}</small>` : ''}</li>`).join('');
+    return `<article class="xr-card" style="border-left-color:${A.ink(WAY_COLORS[k])}"><h4>${w.name}${b ? `<span class="xr-band">${proc().name}: ${b}</span>` : ''}</h4><dl>
+      ${dec('Passa-altas', w.hp ? flt(w.hp) + (w.provisional ? ' · provisório' : '') : 'Desligado', y.hp, w.provisional || (k === 0 && !w.hp && !((xo.ways[0].low || {}).mode === 'sealed')) ? 'warn' : '')}
+      ${k < last ? dec('Passa-baixas', w.lp ? flt(w.lp) : 'Desligado', y.lp) : ''}
+      ${dec('Ganho', `${num(w.gain)} dB`, y.gain)}
+      ${dec('Delay', w.delayMs > 0.005 ? `${num(w.delayMs, 2)} ms <em>(${num(w.delayMs * 34.3)} cm)</em>` : '0 ms', y.delay)}
+      ${dec('Polaridade', w.pol < 0 ? 'Invertida' : 'Normal', y.pol, w.pol < 0 ? 'warn' : '')}
+      ${dec('EQ', w.peq.length ? `<ul>${eq}</ul>` : 'Nenhum filtro', w.peq.length ? '' : 'A resposta já está a cerca de 1 dB do alvo onde dá para corrigir, ou o que falta não deve ser reforçado.')}</dl></article>`;
+  }
+  // pendências: avisos que precisam ser resolvidos antes de programar. Reflexões são só informação sobre a confiança do cálculo.
+  const isPending = t => !(res.reflWarn || []).some(r => r.text === t) && !(res.soft || []).includes(t), pending = () => (res.problems || []).filter(isPending).length;
+  function headHtml() { // o selo só libera para programar quando não há pendência; a planura sozinha não diz se é seguro
+    const f = flatAll(), n = pending(), all = (res.problems || []).length, word = f <= 1 ? 'muito plana' : f <= 2 ? 'boa' : 'irregular', ok = !n && f <= 2;
+    const title = n ? `Resolva ${n === 1 ? '1 pendência' : n + ' pendências'} antes de programar` : f > 2 ? 'Soma irregular: revise antes de programar' : 'Pronto para programar e verificar';
+    return `<div class="xr full"><div class="xr-head ${ok ? 'ok' : 'warn'}"><b>${title}</b><small>Soma prevista ${word}: <strong>±${num(f)} dB</strong> em relação ao alvo, ${res.multi ? `na média de ${res.multi.n} posições` : 'só no ponto do microfone'}.${!n && all ? ' Leia também os avisos abaixo.' : ''}</small></div>
+      ${warnHtml()}</div>`;
+  }
+  function multiHtml() { // como o mesmo ajuste se comporta em cada posição, e quanto cada uma, sozinha, teria pedido
+    const M = res.multi; if (!M) return '';
+    const lost = v => v > -0.05 ? '0' : num(v), bad = M.pos.filter(p => p.loss < -1.5).length, rg = (a, u, d = 0) => a[1] - a[0] < (d ? 0.05 : 1) ? `${num(a[0], d)} ${u}` : `${num(a[0], d)} a ${num(a[1], d)} ${u}`;
+    return `<h3>O mesmo ajuste em cada posição</h3><article class="xr-card"><table class="xr-pos"><thead><tr><th>Pos.</th><th>Planura</th><th>Perda média</th><th>Pior ponto</th></tr></thead><tbody>${M.pos.map((p, i) => `<tr><td>${(M.ids || [])[i] || i + 1}</td><td>±${num(p.flat)} dB</td><td class="${p.loss < -1.5 ? 'warn' : ''}">${lost(p.loss)} dB</td><td>${p.worst < -1 ? `${num(p.worst)} dB<br>${fz(p.wf)}` : '—'}</td></tr>`).join('')}</tbody></table>
+      <small>Perda média: quanto a soma fica abaixo do ideal onde as vias tocam juntas. ${bad ? `Em ${bad} de ${M.n} posições as vias somam mal (mais de 1,5 dB de perda média). Mudar a caixa ou o sub de lugar costuma ajudar mais que o processador.` : 'As vias somam bem em todas as posições medidas.'}</small>
+      ${M.pairs.map((p, k) => `<small>${res.ways[k].name} + ${res.ways[k + 1].name}: cada posição sozinha pediria corte de ${rg(p.fc, 'Hz')} e delay relativo de ${rg(p.delay, 'ms', 2)}${p.inv ? `, e ${p.inv} de ${M.n} com a outra polaridade` : ''}. O valor sugerido é o que melhor serve a todas.</small>`).join('')}</article>`;
+  }
+  function resultHtml() {
+    const why = whyOf();
+    return `<div class="xr full">${multiHtml()}
+      <h3>Encontro entre as vias</h3>${res.pairs.map((p, k) => pairHtml(p, k, why)).join('')}
+      <h3>O que programar em cada via</h3>${res.ways.map((w, k) => wayHtml(w, k, why)).join('')}
+      <div class="xr-tech adv">${originHtml()}${costHtml()}</div></div>`;
   }
   function renderFooter() {
     const P = $('xoFooter');
@@ -456,26 +533,26 @@
     if (!res) { P.innerHTML = `<div class="eqbar"><b>Ajuste das vias</b><span class="count">Responda o questionário, meça cada via e clique em <b>Calcular</b>.</span></div>`; return; }
     const dmax = Math.max(...res.ways.map(w => w.delayMs)), inv = res.ways.filter(w => w.pol < 0).length, vr = verifyReport();
     let h = `<div class="ftop"><div class="kpis" role="group" aria-label="Resultado do crossover">
-      <div class="kpi-t main"><span class="lab">Planura prevista da soma (RMS)</span><span class="val">±${c(res.flatness, 1)} <small>dB</small>${vr ? ` <span class="delta ${vr.rms < 1.5 && Math.abs(vr.worst) < 4 ? 'good' : 'bad'}" title="Desvio RMS entre a soma medida e a prevista">medição difere ${c(vr.rms, 1)} dB</span>` : ''}</span><span class="sub">${xo.nWays} vias · lado ${xo.side}</span></div>
+      <div class="kpi-t main"><span class="lab">Planura prevista da soma (RMS)</span><span class="val">±${c(flatAll(), 1)} <small>dB</small>${vr ? ` <span class="delta ${vr.ok ? 'good' : 'bad'}" title="Desvio RMS entre a soma medida e a prevista">medição difere ${c(vr.rms, 1)} dB</span>` : ''}</span><span class="sub">${xo.nWays} vias · lado ${xo.side}${res.multi ? ` · média de ${res.multi.n} posições` : ''}</span></div>
       <div class="kpi-t"><span class="lab">Maior delay</span><span class="val">${c(dmax, 2)} <small>ms</small></span><span class="sub">${c(dmax * 34.3, 1)} cm (ms × 34,3)</span></div>
       <div class="kpi-t"><span class="lab">Polaridade</span><span class="val txt" style="${inv ? 'color:var(--warn)' : ''}">${inv ? `${inv} via${inv > 1 ? 's' : ''} invertida${inv > 1 ? 's' : ''}` : 'todas normais'}</span><span class="sub">confira no processador</span></div>
       <div class="kpi-t"><span class="lab">Avisos</span><span class="val">${(res.problems || []).length}</span><span class="sub">${(res.problems || []).length ? 'veja no passo 3' : 'nenhum'}</span></div>
-    </div><div class="eqbar"><b>Ajuste das vias</b></div></div>
-      <table><thead><tr><th></th><th style="text-align:left">Via</th><th>Passa-altas</th><th>Passa-baixas</th><th>Ganho</th><th>Delay</th><th>Distância</th><th>Polaridade</th><th style="text-align:left">EQ paramétrico</th></tr></thead><tbody>`;
+    </div><div class="eqbar"><b>Ajuste das vias</b><span class="ftools"><button data-foot type="button" aria-expanded="${document.body.classList.contains('footopen')}" title="Esconde o gráfico de baixo para caber a tabela inteira (Esc volta)"><span class="ft-off">Ver todas as vias</span><span class="ft-on">Voltar ao tamanho normal</span></button></span></div></div>
+      <table><thead><tr><th></th><th style="text-align:left">Via</th><th>Passa-altas</th><th>Passa-baixas</th><th>Ganho</th><th>Delay</th><th>Polaridade</th><th style="text-align:left">EQ paramétrico</th></tr></thead><tbody>`;
     res.ways.forEach((w, k) => {
       h += `<tr><td><i class="sw" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${A.ink(WAY_COLORS[k])}"></i></td><td style="text-align:left"><b>${w.name}</b></td>
-        <td>${w.hp ? `${Math.round(w.hp.fc)} Hz ${w.hp.type}${w.provisional ? ' <b style="color:var(--warn)" title="Faixa segura genérica: confirme o limite do fabricante">⚠ provisório</b>' : ''}` : '—'}</td><td>${w.lp ? `${Math.round(w.lp.fc)} Hz ${w.lp.type}` : '—'}</td>
-        <td>${w.gain.toFixed(1)} dB</td><td><b>${w.delayMs.toFixed(2)} ms</b></td><td>${(w.delayMs * 34.3).toFixed(1)} cm</td>
+        <td>${w.hp ? `${fz(w.hp.fc)} ${w.hp.type}${w.provisional ? ' <b style="color:var(--warn)" title="Faixa segura genérica: confirme o limite do fabricante">⚠ provisório</b>' : ''}` : '—'}</td><td>${w.lp ? `${fz(w.lp.fc)} ${w.lp.type}` : '—'}</td>
+        <td>${num(w.gain)} dB</td><td title="${c(w.delayMs * 34.3, 1)} cm"><b>${c(w.delayMs, 2)} ms</b></td>
         <td>${w.pol < 0 ? '<b style="color:var(--warn)">invertida</b>' : 'normal'}</td>
-        <td style="text-align:left;font-size:12px">${w.peq.length ? w.peq.map(f => `${f.type} ${A.fmtHz(f.fc)} ${f.gain > 0 ? '+' : ''}${f.gain.toFixed(1)} Q${f.q.toFixed(1)}`).join(' · ') : '—'}</td></tr>`;
+        <td class="xr-chips">${w.peq.length ? w.peq.map(f => `<span>${fz(f.fc)} <b>${f.gain > 0 ? '+' : ''}${num(f.gain)} dB</b> Q ${num(f.q)}</span>`).join('') : '—'}</td></tr>`;
     });
-    P.innerHTML = h + '</tbody></table>';
+    P.innerHTML = h + '</tbody></table><div class="hint" style="padding:6px 12px">O motivo de cada valor está no passo 3, no painel da direita.</div>';
   }
   function render() { renderMeasure(); renderCalc(); renderFooter(); }
 
   // ---------------- Gráficos ----------------
   function wayDb(k) { // resposta medida (calibrada e sem a proteção), para exibição
-    const w = xo.ways[k], m = meas(w.measId); if (!m || !m.cx) return null;
+    const w = xo.ways[k], m = meas(idOf(w, res ? 0 : cur)); if (!m || !m.cx) return null;
     let cx = { re: m.cx.re, im: m.cx.im };
     if (w.prot.type !== 'none' && +w.prot.fc > 0) cx = D.deembed(cx, w.prot.type, +w.prot.fc, m.fs, G);
     const corr = A.measDb(m);
@@ -488,8 +565,8 @@
     if (ref === null) { const v = raws.filter(Boolean).map(r => D.median(r.slice(G.findIndex(f => f >= 200), G.findIndex(f => f >= 5000)))); ref = v.length ? Math.max(...v) : 0; }
     if (!A.st.yXo || A.st.yXoRef !== ref) { A.st.yXo = [ref - 40, ref + 15]; A.st.yXoRef = ref; }
     const [y0, y1] = A.st.yXo, { X, Y } = A.freqAxes(ctx, w, h, y0, y1, 5);
-    const shape = D.targetShape(A.targetOpts(), G);
-    A.curve(ctx, X, Y, shape.map(v => v + ref), A.C.target, 1.3, [6, 4]);
+    const shape = xoShape(); // o mesmo alvo usado no cálculo
+    A.curve(ctx, X, Y, res && res.target ? res.target : shape.map(v => v + ref), A.C.target, 1.3, [6, 4]);
     raws.forEach((r, k) => r && A.curve(ctx, X, Y, r, WAY_COLORS[k] + (res ? '55' : 'ff'), res ? 1 : 1.6, res ? [3, 3] : null));
     if (res) {
       res.procs.forEach((p, k) => A.curve(ctx, X, Y, D.smooth(D.cxDb(p.re, p.im), 12, G), WAY_COLORS[k], 1.8));
@@ -507,7 +584,7 @@
   let lowerView = 'phase';
   $('bottom').addEventListener('click', () => { if (A.st.mode === 'xover') { lowerView = lowerView === 'phase' ? 'ir' : 'phase'; drawBottom(); } });
   function drawImpulses() {
-    const { ctx, w, h } = A.setupCanvas($('bottom')), PAD = A.PAD, ar = arrivals();
+    const { ctx, w, h } = A.setupCanvas($('bottom')), PAD = A.PAD, ar = arrivals(res ? 0 : cur);
     ctx.fillStyle = '#16181d'; ctx.fillRect(0, 0, w, h); ctx.font = '11px ' + FONT; ctx.fillStyle = A.C.axis; ctx.textAlign = 'left';
     const list = ar ? ar.list.filter(x => x.ir) : [];
     if (list.length < 2) { ctx.textAlign = 'center'; ctx.fillText(ar ? 'O impulso só fica guardado enquanto a página está aberta: meça as vias de novo para vê-lo. Os atrasos indicados continuam valendo. (clique para voltar à fase)' : 'Impulso das vias: meça pelo menos 2 vias (clique para voltar à fase).', w / 2, h / 2); return; }
@@ -578,11 +655,12 @@
       tweeter: { secs: [...hp(900, 1.2), pk(12000, 2, 2)], gain: 6, arr: 2.70 },
     };
     const demoSession = 'demo-' + Date.now();
-    for (let i = 0; i < xo.ways.length; i++) {
-      const w = xo.ways[i], d = DR[w.kind]; A.setStatus(`Simulando medição da via ${w.name}…`); await A.sleep(20);
+    const DP = [[0, 6, 0.4], [0.35, 4.3, -0.35], [-0.3, 8.1, 0.45], [0.5, 5.2, 0.3], [-0.45, 9.4, -0.4]]; // por posição: diferença de caminho da via de cima (ms), reflexão (ms, ganho)
+    for (let p = 0; p < nPos(); p++) for (let i = 0; i < xo.ways.length; i++) {
+      const w = xo.ways[i], d = DR[w.kind], [dx, rt, rg] = DP[p]; A.setStatus(`Simulando ${nPos() > 1 ? `a posição ${p + 1}, ` : 'medição da '}via ${w.name}…`); await A.sleep(20);
       const T = 1.5, f1 = +w.f1 || 15, f2 = KINDS[w.kind].f2, sw = D.logSweep(fs, T, f1, f2), pre = Math.round(0.35 * fs), len = pre + sw.length + 2 * fs;
-      const room = new Float64Array(Math.round(fs * 0.6)), a0 = Math.round(d.arr * fs / 1000);
-      room[a0] = 1; room[a0 + Math.round(0.006 * fs)] += 0.4;
+      const room = new Float64Array(Math.round(fs * 0.6)), a0 = Math.round((d.arr + (i ? 0 : dx)) * fs / 1000);
+      room[a0] = 1; room[a0 + Math.round((rt + (p ? i * 0.7 : 0)) * fs / 1000)] += rg;
       for (let k = a0 + Math.round(0.01 * fs); k < room.length; k++) room[k] += 0.02 * gauss() * Math.exp(-(k - a0) / fs / 0.05);
       const recs = [];
       for (let r = 0; r < 2; r++) {
@@ -593,8 +671,8 @@
         recs.push({ x, y });
       }
       let pkIn = 0; for (const v of recs[0].y) pkIn = Math.max(pkIn, Math.abs(v));
-      const m = A.processSweep({ recs, fs, T, f1, f2, peakIn: 20 * Math.log10(pkIn), name: `Demo · via ${w.name}`, device: 'Microfone de medição (simulado)', processing: false });
-      m.session = demoSession; m.xoWay = i; m.xoRange = wayRange(w, m); A.addMeasurement(m); w.measId = m.id;
+      const m = A.processSweep({ recs, fs, T, f1, f2, peakIn: 20 * Math.log10(pkIn), name: `Demo · via ${w.name}${p ? ` · P${p + 1}` : ''}`, device: 'Microfone de medição (simulado)', processing: false });
+      m.session = demoSession; m.xoWay = i; m.xoRange = wayRange(w, m); A.addMeasurement(m); setId(w, m.id, p);
     }
     save(); render(); await calculate();
   }
@@ -603,7 +681,9 @@
   window.XO = { drawTop, drawBottom, get result() { return res; }, render: () => { renderSetup(); render(); },
     // projeto: estado do questionário + resultado do cálculo (salvar / abrir / novo)
     getState: () => ({ xo, res }),
-    restore: s => { xo = (s && s.xo) || XO_DEFAULT(); res = (s && s.res) || null; lvl = null; save(); renderSetup(); render(); },
-    reset: () => { xo = XO_DEFAULT(); res = null; lvl = null; save(); renderSetup(); render(); } };
+    advChanged: () => { const d = XO_DEFAULT(), P = proc(); return (xo.xoTarget === 'room') + (xo.slopes !== d.slopes) + (xo.delayRange !== ENV[xo.env].delay && !(P && xo.delayRange === P.delayMax)) + (xo.peqMax !== d.peqMax) + (xo.maxBoost !== d.maxBoost) + (xo.asym === false) + !xo.allowInvert
+      + xo.ways.reduce((s, w) => s + (+w.diam > 0) + (+w.f1 !== KINDS[w.kind].f1) + (w.out !== 'lr'), 0); },
+    restore: s => { cur = 0; xo = (s && s.xo) || XO_DEFAULT(); res = (s && s.res) || null; lvl = null; save(); renderSetup(); render(); },
+    reset: () => { cur = 0; xo = XO_DEFAULT(); res = null; lvl = null; save(); renderSetup(); render(); } };
   fitProc(); renderSetup(); render();
 })();

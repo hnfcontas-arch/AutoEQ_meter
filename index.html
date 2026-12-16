@@ -70,7 +70,7 @@
   header .projname { color:var(--mut); font-size:12px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-left:8px; border-left:1px solid var(--line); }
   header .projname:empty { display:none; }
   header h1 { white-space:nowrap; font-size:15px; margin:0; font-weight:650; letter-spacing:.2px; }
-  header .status { text-align:right; font-size:12px; color:var(--mut); font-variant-numeric: tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  header .status { text-align:right; font-size:12px; color:var(--mut); font-variant-numeric: tabular-nums; line-height:1.25; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; min-width:0; }
   .tabs { display:flex; gap:4px; }
   .tabs button { background:transparent; border:1px solid transparent; color:var(--mut); }
   .tabs button:not(:disabled):hover { color:var(--tx); background:var(--panel2); }
@@ -87,7 +87,7 @@
   .legend label:has(input:not(:checked)) i { opacity:.35; }
   .empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; padding:24px; pointer-events:none; }
   .empty[hidden] { display:none; }
-  .empty > * { pointer-events:auto; } .empty b { font-size:15px; } .empty span { color:var(--mut); max-width:380px; }
+  .emptybox { pointer-events:auto; display:flex; flex-direction:column; align-items:center; gap:8px; padding:16px 20px; background:var(--panel); border:1px solid var(--line); border-radius:8px; } .empty b { font-size:15px; } .empty span { color:var(--mut); max-width:380px; }
   .readout { position:absolute; left:60px; top:8px; color:var(--mut); font-variant-numeric: tabular-nums; pointer-events:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; grid-row:2/4; grid-column:2; }
   details { border-bottom:1px solid var(--line); }
@@ -115,13 +115,18 @@
   .ovlist[hidden], .cohwarn[hidden] { display:none; } .ovlist div { display:flex; align-items:center; gap:6px; color:var(--mut); } .ovlist .on { color:var(--tx); font-weight:600; } .ovlist i { width:14px; height:3px; border-radius:2px; flex:none; } .ovlist span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ovlist b { margin-left:auto; padding-left:8px; font-variant-numeric:tabular-nums; color:var(--tx); }
   .cohwarn { position:absolute; right:14px; bottom:52px; max-width:min(380px, 48%); font-size:12px; line-height:1.4; background:var(--panel); border:1px solid var(--warn); border-left-width:4px; border-radius:5px; padding:4px 8px; pointer-events:none; } .cohwarn.err { border-color:var(--bad); }
   .item span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+  .wayrow { flex-wrap:wrap; } .wayrow button { flex:none; min-height:24px; } .wayrow select { flex:1 1 100%; min-width:0; }
   .item button { padding:1px 6px; font-size:11px; } .item .det.has { color:var(--acc); border-color:var(--acc); }
   .mdet { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:8px; margin-top:-2px; border:1px solid var(--line); border-radius:5px; } .mdet .full { grid-column:1/3; } .mdet textarea { display:block; width:100%; margin-top:4px; resize:vertical; font:inherit; color:var(--tx); background:var(--panel2); border:1px solid var(--color-border-strong); border-radius:4px; padding:5px 6px; box-sizing:border-box; } .mdet input { flex:1; min-width:0; }
   .splbig { display:flex; align-items:baseline; justify-content:center; gap:6px; font-variant-numeric:tabular-nums; } .splbig b { font-size:44px; line-height:1.1; font-weight:650; } .splbig span { color:var(--mut); }
   .splrow { display:flex; gap:6px; } .splrow span { flex:1; background:var(--panel2); border-radius:5px; padding:5px 8px; } .splrow small { display:block; color:var(--mut); } .splrow b { font-size:17px; font-variant-numeric:tabular-nums; } #splInfo.bad { color:var(--warn); } #splBox [hidden] { display:none !important; }
   footer { grid-column:1; border-top:1px solid var(--line); background:var(--panel); max-height:28vh; overflow:auto; }
   .eqbar { display:flex; gap:8px; align-items:center; padding:6px 12px; flex-wrap:wrap; background:var(--panel); }
-  .eqbar .count { color:var(--mut); font-variant-numeric:tabular-nums; } .eqbar #btnAdd { margin-left:auto; }
+  .eqbar .count { color:var(--mut); font-variant-numeric:tabular-nums; } .eqbar .ftools { margin-left:auto; display:flex; gap:8px; }
+  /* quadro de filtros ampliado: some o gráfico de baixo, fica a resposta em cima e a tabela inteira */
+  .footopen { grid-template-rows:auto minmax(200px,1fr) auto; } body.footopen main[aria-label] { grid-template-rows:minmax(0,1fr); } .footopen main > .viewbar, .footopen main > .chart:not(#topWrap) { display:none; }
+  .footopen footer { max-height:calc(100vh - 250px); } .ft-on, .footopen .ft-off { display:none; } .footopen .ft-on { display:inline; }
+  .posrep { margin:0; padding:0 12px; } .posrep > summary { padding:5px 0; font-size:12px; cursor:pointer; } .posrep > section { padding-bottom:8px; }
   .ftop { position:sticky; top:0; z-index:1; background:var(--panel); border-bottom:1px solid var(--line); }
   .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:1px; background:var(--line); border-bottom:1px solid var(--line); }
   .kpi-t { background:var(--panel); padding:7px 12px; display:flex; flex-direction:column; min-width:0; }
@@ -154,6 +159,21 @@
   .toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--color-toast); padding:8px 14px; border-radius:6px; display:none; z-index:5; }
   body.xo .room-only{display:none !important} body:not(.xo) .xo-only{display:none !important}
   #modeTabs button.on{background:var(--acc);border-color:var(--acc);color:var(--color-on-accent);font-weight:650}
+  /* quadro do resultado do crossover */
+  .xr{display:grid;gap:8px;min-width:0} .xr h3{margin:10px 0 0;font-size:13px;font-weight:650} .xr h4{margin:0;font-size:13px;font-weight:650;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .xr-head{display:grid;gap:3px;padding:10px 12px;border-radius:6px;background:var(--panel2);border-left:3px solid var(--ok)} .xr-head.warn{border-color:var(--warn)}
+  .xr-head b{font-size:15px} .xr-head small{color:var(--mut);font-size:12px;line-height:1.45} .xr-head strong{color:var(--tx);font-variant-numeric:tabular-nums}
+  .xr-card{background:var(--panel2);border-radius:6px;border-left:3px solid var(--color-info);padding:10px 12px;min-width:0} .xr-dot{width:10px;height:10px;border-radius:2px;flex:none} .xr-sep{color:var(--mut);font-weight:400}
+  .xr-band{margin-left:auto;font-size:12px;font-weight:500;color:var(--mut)} .xr-card dl{margin:6px 0 0}
+  .xr-dec{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line)} .xr-dec dt{color:var(--mut);font-size:12px;padding-top:1px} .xr-dec dd{margin:0;min-width:0}
+  .xr-val{font-weight:650;font-variant-numeric:tabular-nums} .xr-val.warn{color:var(--warn)} .xr-val em{font-style:normal;font-weight:400;color:var(--mut)} .xr-dec small{display:block;margin-top:2px;font-size:12px;line-height:1.45;font-weight:400;color:var(--mut)}
+  .xr ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-weight:400} .xr details{border:0} .xr-fix{border-top:1px solid var(--line) !important} .xr-fix summary{padding:7px 0 0;font-size:12px;font-weight:500;color:var(--mut)} .xr-fix .row{margin-top:6px;flex-wrap:wrap;padding:0}
+  .xr-warn{border:1px solid var(--warn);border-radius:6px;padding:8px 12px;display:grid;gap:4px} .xr-warn h4{color:var(--warn)} .xr-warn.soft{border-color:var(--line)} .xr-warn.soft h4{color:var(--mut)} .xr-warn summary{padding:3px 0;font-size:12px;font-weight:500;line-height:1.4} .xr-warn p{margin:2px 0 6px;font-size:12px;line-height:1.45;color:var(--mut)}
+  #xoFooter td{white-space:nowrap} #xoFooter td.xr-chips{white-space:normal}
+  body.basic .adv{display:none !important} .advbar{padding:8px 12px;border-bottom:1px solid var(--line)} .advbar .hint{margin-top:6px} .advbar .seg button{padding:4px}
+  .posbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap} .posbar .seg button{min-width:40px;padding:5px 8px;white-space:nowrap;flex:none} .linkbtn{border:0;background:none;padding:0;color:var(--acc);text-decoration:underline}
+  .xr-pos{font-size:12px;margin:6px 0} .xr-pos th,.xr-pos td{padding:4px 4px;text-align:right;white-space:nowrap} .xr-pos td:first-child,.xr-pos th:first-child{text-align:left;width:auto} .xr-pos td.warn{color:var(--warn);font-weight:650} .xr-card>small{display:block;margin-top:6px;font-size:12px;line-height:1.45;color:var(--mut)}
+  .xr-tech{overflow-x:auto} .xr-chips{text-align:left;font-size:12px} .xr-chips span{display:inline-block;margin:1px 6px 1px 0;padding:1px 7px;border-radius:4px;background:var(--panel2);white-space:nowrap}
   .waycard{background:var(--panel2);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
   .waycard .g2{display:grid;grid-template-columns:1fr 1fr;gap:4px 6px;align-items:center}
   .waycard input,.waycard select{min-width:0;width:100%}
@@ -284,10 +304,10 @@
     <div class="legend room-only" id="legend"></div>
     <div class="ovlist room-only" id="ovList" hidden></div>
     <div class="cohwarn room-only" id="cohWarn" role="status" hidden></div>
-    <div class="empty room-only" id="emptyTop" hidden>
+    <div class="empty room-only" id="emptyTop" hidden><div class="emptybox">
       <b>Nenhuma medição ainda</b>
       <span>Ative o áudio e meça a primeira posição, ou veja o app funcionando com uma sala simulada.</span>
-      <div class="row"><button class="pri" id="emMeasure">Medir agora</button><button id="emDemo">Ver demonstração</button></div>
+      <div class="row"><button class="pri" id="emMeasure">Medir agora</button><button id="emDemo">Ver demonstração</button></div></div>
     </div>
   </div>
   <div class="chart"><canvas id="bottom" role="img" aria-label="Gráfico de fase"></canvas>
@@ -306,6 +326,7 @@
 </main>
 
 <aside id="passos" tabindex="-1" aria-label="Ajustes e passos">
+  <div class="advbar"><div class="seg" id="advTabs" role="group" aria-label="Quantidade de ajustes na tela"><button data-adv="0" type="button">Básico</button><button data-adv="1" type="button">Avançado</button></div><div class="hint" id="advNote" hidden></div></div>
   <div id="steps"></div>
   <div id="secHold" hidden>
   <details open id="sec-audio">
@@ -577,16 +598,16 @@
   <div class="room-only">
   <div class="ftop">
   <div class="kpis" role="group" aria-label="Resultados">
-    <div class="kpi-t main"><span class="lab">Desvio do alvo (RMS)</span>
+    <div class="kpi-t main"><span class="lab" id="kLab">Desvio do alvo (RMS)</span>
       <span class="val"><span id="kBefore">—</span><span class="arrow" id="kArrow" hidden> → </span><span id="kAfter"></span> <small>dB</small> <span class="delta" id="kDelta"></span></span>
       <span class="sub">faixa <span id="kRange">—</span><span id="kTol"></span></span></div>
     <div class="kpi-t"><span class="lab">Headroom (preamp)</span><span class="val"><span id="kPre">—</span> <small>dB</small></span><span class="sub">baixe a entrada nisso</span></div>
     <div class="kpi-t" title="Índice heurístico 0–100, não é probabilidade. Veja a aba Qualidade."><span class="lab">Índice de qualidade</span><span class="val"><span id="kQ">—</span> <small>/100</small></span><span class="sub" id="kQname">medição ativa</span></div>
     <div class="kpi-t"><span class="lab">Exportação</span><span class="val txt" id="kMode">—</span><span class="sub">como o EQ entra no processador</span></div>
   </div>
-  <div class="eqbar"><b>Filtros de EQ</b><span class="count" id="kCount"></span><button id="btnAdd">+ filtro</button></div>
+  <div class="eqbar"><b>Filtros de EQ</b><span class="count" id="kCount"></span><span class="ftools"><button id="btnFoot" data-foot type="button" aria-expanded="false" title="Esconde o gráfico de baixo para caber a tabela inteira (Esc volta)"><span class="ft-off">Ver todos os filtros</span><span class="ft-on">Voltar ao tamanho normal</span></button><button id="btnAdd">+ filtro</button></span></div>
   </div>
-  <div id="posReport" style="padding:0 12px 8px"></div>
+  <div id="posReport"></div>
   <table><thead><tr><th>#</th><th>On</th><th>Tipo</th><th>Freq (Hz)</th><th>Ganho (dB)</th><th>Q</th><th>BW (oit)</th><th>Auto</th><th></th></tr></thead><tbody id="fTable"></tbody></table>
   </div>
 </footer>
@@ -617,8 +638,8 @@
 </div>
 <input type="file" id="fileIn"accept=".txt,.csv,.frd,.cal" hidden>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="dsp.js?v=1.29.0"></script>
-<script src="app.js?v=1.29.0"></script>
-<script src="xover.js?v=1.29.0"></script>
+<script src="dsp.js?v=1.31.0"></script>
+<script src="app.js?v=1.31.0"></script>
+<script src="xover.js?v=1.31.0"></script>
 </body>
 </html>
